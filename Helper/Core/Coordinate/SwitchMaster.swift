@@ -90,6 +90,9 @@ import ReactiveSwift
     let defaultModifiesPointing             = false /// Always false
     var defaultModifiesButtonOnSomeDevice   = false /// Derives from: Remaps & Attached Devices
     
+    /// Diagnostic only: last value we logged for `defaultModifiesScroll`.
+    private var loggedDefaultModifiesScroll: Bool? = nil
+    
     /// Derived from: Remaps
     
     var somekbModModifiesScroll             = false
@@ -364,8 +367,17 @@ import ReactiveSwift
             /// This doesn't work because scrollConfig doesn't change for addMode, so we don't get a callback. We instead solved this in `concludeAddModeWithPayload:`
             self.defaultModifiesScroll = false
         } else {
+            /// Note: `u_speedMultiplier` must be part of this condition. It is a real
+            /// linear multiplier on scroll distance, so a non-1.0 value means we DO
+            /// modify scrolling and the tap has to stay alive. Leaving it out meant a
+            /// per-app speedMultiplier override silently did nothing whenever smooth was
+            /// off, speed was `system` and direction was not reversed — the tap got
+            /// switched off and we left the event stream entirely.
             self.defaultModifiesScroll = /*!scrollKillSwitch && */
-                (scrollConfig.smoothEnabled || scrollConfig.u_speed != kMFScrollSpeedSystem || scrollConfig.u_invertDirection == kMFScrollInversionInverted)
+                (scrollConfig.smoothEnabled
+                 || scrollConfig.u_speed != kMFScrollSpeedSystem
+                 || scrollConfig.u_invertDirection == kMFScrollInversionInverted
+                 || Swift.abs(scrollConfig.u_speedMultiplier - 1.0) > 0.01)
         }
         
         /// Store latest
@@ -387,6 +399,17 @@ import ReactiveSwift
             Toggled due to scrollConfig change.
             New scrollConfig: \(scrollConfig)
             """)
+        
+        /// Diagnostic: record scroll-tap enable/disable transitions to a file, since
+        /// DDLog output does not reach the unified log. Only fires on an actual change.
+        if loggedDefaultModifiesScroll != self.defaultModifiesScroll {
+            loggedDefaultModifiesScroll = self.defaultModifiesScroll
+            let line = "defaultModifiesScroll=\(self.defaultModifiesScroll) speedMultiplier=\(scrollConfig.u_speedMultiplier) smooth=\(scrollConfig.smoothEnabled) inverted=\(scrollConfig.u_invertDirection == kMFScrollInversionInverted) trackedApp=\(Config.shared().bundleIDOfAppWhichCausesAppOverride ?? "(nil)")\n"
+            if let f = fopen("/Users/virgoh/Library/Application Support/com.virgoh.mac-mouse-fix/scrolltap_trace.log", "a") {
+                fputs(line, f)
+                fclose(f)
+            }
+        }
     }
     
     private var latestModifiers = NSDictionary()

@@ -12,6 +12,9 @@
 #import "SharedUtility.h"
 #import "Modifiers.h"
 #import "Mac_Mouse_Fix_Helper-Swift.h"
+#import <stdatomic.h>
+
+static void reloadButtonUsageMasks(void);
 
 @implementation RemapsAnalyzer
 
@@ -29,9 +32,84 @@
     /// NOTES:
     /// - `_minButtonInModificationsCache` doesn't depend on remaps and doesn't really have to ever be reset I think. But I guess it doesn't hurt to reset it once in a while.
     [_minButtonInModificationsCache removeAllObjects];
+    
+    /// Recompute the button-usage bitmasks
+    ///     This is called by `Remap.setRemaps:` right after `_remaps` is assigned, so it's the invalidation hook for the masks.
+    reloadButtonUsageMasks();
 }
 
 static NSMutableDictionary *_minButtonInModificationsCache;
+
+#pragma mark - Button usage predicates
+
+/// Bit N set == button N qualifies. Only buttons 1...31 are representable.
+static _Atomic(uint32_t) _buttonsUsedAtAllMask = 0;
+static _Atomic(uint32_t) _buttonsDragModifierMask = 0;
+
+static inline uint32_t maskBitForButton(NSInteger button) {
+    /// Guard the shift: only buttons 1...31 get a bit, everything else is ignored.
+    if (button < 1 || button > 31) return 0;
+    return (uint32_t)1 << (uint32_t)button;
+}
+
+static void reloadButtonUsageMasks(void) {
+    
+    /// Recompute `_buttonsUsedAtAllMask` and `_buttonsDragModifierMask` from the current remaps.
+    ///     Single pass over `remaps.allKeys` (each key is a modification precondition).
+    ///     We're defensive about types throughout so that a malformed config can't crash the helper.
+    
+    uint32_t usedAtAll = 0;
+    uint32_t dragModifier = 0;
+    
+    NSDictionary *remaps = Remap.remaps;
+    
+    if ([remaps isKindOfClass:NSDictionary.class]) {
+        
+        for (id precondition in remaps.allKeys) {
+            
+            if (![precondition isKindOfClass:NSDictionary.class]) continue;
+            
+            id modification = remaps[precondition];
+            BOOL preconditionHasDragTrigger = [modification isKindOfClass:NSDictionary.class] && ((NSDictionary *)modification)[kMFTriggerDrag] != nil;
+            
+            /// Buttons used as modifiers (in the precondition)
+            id buttonMods = ((NSDictionary *)precondition)[kMFModificationPreconditionKeyButtons];
+            if ([buttonMods isKindOfClass:NSArray.class]) {
+                for (id buttonMod in (NSArray *)buttonMods) {
+                    if (![buttonMod isKindOfClass:NSDictionary.class]) continue;
+                    id buttonNumber = ((NSDictionary *)buttonMod)[kMFButtonModificationPreconditionKeyButtonNumber];
+                    if (![buttonNumber isKindOfClass:NSNumber.class]) continue;
+                    uint32_t bit = maskBitForButton(((NSNumber *)buttonNumber).integerValue);
+                    usedAtAll |= bit;
+                    if (preconditionHasDragTrigger) dragModifier |= bit;
+                }
+            }
+            
+            /// Buttons used as direct triggers (keys of the modification are button numbers)
+            if ([modification isKindOfClass:NSDictionary.class]) {
+                for (id key in ((NSDictionary *)modification).allKeys) {
+                    if (![key isKindOfClass:NSNumber.class]) continue;
+                    usedAtAll |= maskBitForButton(((NSNumber *)key).integerValue);
+                }
+            }
+        }
+    }
+    
+    atomic_store(&_buttonsUsedAtAllMask, usedAtAll);
+    atomic_store(&_buttonsDragModifierMask, dragModifier);
+}
+
++ (BOOL)buttonIsUsedAtAll:(NSNumber *)button {
+    uint32_t bit = maskBitForButton(button.integerValue);
+    if (bit == 0) return NO;
+    return (atomic_load(&_buttonsUsedAtAllMask) & bit) != 0;
+}
+
++ (BOOL)buttonIsDragModifier:(NSNumber *)button {
+    uint32_t bit = maskBitForButton(button.integerValue);
+    if (bit == 0) return NO;
+    return (atomic_load(&_buttonsDragModifierMask) & bit) != 0;
+}
 
 #pragma mark - For SwitchMaster
 /// Most of the remapsAnalysis methods used for SwitchMaster are still in SwitchMaster.swift. Should migrate them here and cache the slow ones at some point.

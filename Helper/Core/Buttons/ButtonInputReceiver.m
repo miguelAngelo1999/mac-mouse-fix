@@ -19,6 +19,7 @@
 #import "Mac_Mouse_Fix_Helper-Swift.h"
 #import "ModTapCoordinator.h"
 #import "ModifiedDrag.h"
+#import "RemapsAnalyzer.h"
 
 @implementation ButtonInputReceiver
 
@@ -136,9 +137,16 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
     BOOL mouseDown = CGEventGetIntegerValueField(event, kCGMouseEventPressure) != 0;
     
     /// Filter buttons
-    /// When no button modifier is held, let primary buttons (1, 2) pass through untouched.
-    /// When a modifier layer IS active, intercept them for remapping.
+    /// Button 1 (left click) passes through untouched unless a button-modifier layer is active,
+    /// in which case we intercept it for remapping.
     if (!_primaryButtonModifierLayerActive && (buttonNumber == 1)) {
+        return event;
+    }
+    /// Button 2 (right click) is only ever usable as a drag trigger, never as a click action.
+    /// If it isn't configured for anything, deliver it to the system completely untouched — it must
+    /// not reach ModTapCoordinator or the tap-vs-drag deferral below, both of which would swallow it.
+    /// Deliberately NOT gated on `_primaryButtonModifierLayerActive`.
+    if (buttonNumber == 2 && ![RemapsAnalyzer buttonIsUsedAtAll:@2]) {
         return event;
     }
     if ([_buttonParseBlacklist containsObject:@(buttonNumber)]) return event;
@@ -207,7 +215,7 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
     /// Suppress the raw events while waiting to see if this becomes a drag.
     /// On clean tap (no movement past drag threshold), re-inject from a private source
     /// so context menus work. The private source ID lets us skip re-interception.
-    if (buttonNumber == 2) {
+    if (buttonNumber == 2 && [RemapsAnalyzer buttonIsDragModifier:@2]) {
         static CGEventRef sPendingRmbDown = nil;
         static CGEventSourceRef sRmbEventSource = nil;
         

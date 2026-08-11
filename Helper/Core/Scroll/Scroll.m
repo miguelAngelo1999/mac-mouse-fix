@@ -341,22 +341,14 @@ static void heavyProcessing(CGEventRef event, int64_t scrollDeltaAxis1, int64_t 
         [ScrollUtility updateMouseDidMoveWithEvent:event];
         
         /// Update application Overrides
-        if ((NO)) { /// Unused in MMF 3
-            if (!ScrollUtility.mouseDidMove) {
-                [ScrollUtility updateFrontMostAppDidChange];
-                /// Only checking this if mouse didn't move, because of || in (mouseMoved || frontMostAppChanged). For optimization. Not sure if significant.
-            }
-            
-            if (ScrollUtility.mouseDidMove || ScrollUtility.frontMostAppDidChange) {
-                
-                /// Set app overrides
-                DDLogDebug(@"Scroll.m: Frontmost app did change. Reloading config overrides.");
-                BOOL didChange = [Config.shared loadOverridesForAppUnderMousePointerWithEvent:event];
-                if (didChange) {
-                    DDLogDebug(@"Scroll.m: Config did change. Resetting state.");
-                    resetState_Unsafe();
-                }
-            }
+        ///     Always reload overrides for the frontmost app on every first consecutive tick.
+        ///     We don't guard on app-change because _scrollConfigRaw may be stale even when the app hasn't changed
+        ///     (e.g. config was updated while the app was already frontmost).
+        {
+            NSString *frontmostBundleID = NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier ?: @"";
+            [Config.shared loadOverridesForApp:frontmostBundleID];
+            [ScrollConfig reload];
+            _scrollConfig = nil;
         }
         
         /// Notify other touch drivers
@@ -609,6 +601,21 @@ static void heavyProcessing(CGEventRef event, int64_t scrollDeltaAxis1, int64_t 
         /// Debug
         DDLogDebug(@"Scroll.m: consecTicks: %lld, consecSwipes: %lld, consecSwipesFree: %f", scrollAnalysisResult.consecutiveScrollTickCounter, scrollAnalysisResult.DEBUG_consecutiveScrollSwipeCounterRaw, scrollAnalysisResult.consecutiveScrollSwipeCounter);
         DDLogDebug(@"Scroll.m: timeBetweenTicks: %f, timeBetweenTicksRaw: %f, diff: %f, ticks: %lld", scrollAnalysisResult.timeBetweenTicks, scrollAnalysisResult.DEBUG_timeBetweenTicksRaw, scrollAnalysisResult.timeBetweenTicks - scrollAnalysisResult.DEBUG_timeBetweenTicksRaw, scrollAnalysisResult.consecutiveScrollTickCounter);
+    }
+    
+    /// Apply per-app scroll speed multiplier
+    ///     Real linear multiplier from Scroll.speedMultiplier, independent of the
+    ///     Scroll.speed acceleration preset. Applies to both the Apple-acceleration
+    ///     and custom-curve branches above.
+    {
+        double speedMult = _scrollConfig.u_speedMultiplier;
+        if (speedMult != 1.0 && pxToScrollForThisTick != 0) {
+            int64_t scaled = (int64_t)llround((double)pxToScrollForThisTick * speedMult);
+            /// Never round down to 0 - a zero delta breaks downstream event posting.
+            if (scaled == 0) scaled = (pxToScrollForThisTick > 0) ? 1 : -1;
+            DDLogDebug(@"Scroll.m: speedMultiplier %f: %lld -> %lld", speedMult, pxToScrollForThisTick, scaled);
+            pxToScrollForThisTick = scaled;
+        }
     }
     
     ///

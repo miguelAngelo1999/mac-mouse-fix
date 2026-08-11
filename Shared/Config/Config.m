@@ -52,6 +52,10 @@
 }
 @synthesize config=_config, configWithAppOverridesApplied=_configWithAppOverridesApplied;
 
+- (NSString *)bundleIDOfAppWhichCausesAppOverride {
+    return _bundleIDOfAppWhichCausesAppOverride;
+}
+
 #pragma mark - Init & singleton instance
 
 + (void)load_Manual {
@@ -160,9 +164,14 @@ void commitConfig(void) {
     
 #if IS_HELPER
     
-    /// Force update of internal state, (even the active app hastn't changed)
-    ///     (Not sure if we need to always do this or only after loading from file)
-    [self.shared loadOverridesForApp:@""];
+    /// Force update of internal state using the currently tracked app (or frontmost app as fallback)
+    {
+        NSString *currentBundleID = self.shared.bundleIDOfAppWhichCausesAppOverride;
+        if (!currentBundleID || currentBundleID.length == 0) {
+            currentBundleID = NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier ?: @"";
+        }
+        [self.shared loadOverridesForApp:currentBundleID];
+    }
     
     /// Notify other modules
     [Remap reload];

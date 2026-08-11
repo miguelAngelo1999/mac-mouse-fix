@@ -64,9 +64,19 @@ static NSMutableDictionary *_modifiers;
         /// Create keyboard modifier event tap
         CGEventMask mask = CGEventMaskBit(kCGEventFlagsChanged);
         _kbModEventTap = CGEventTapCreate(kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly, mask, kbModsChanged, NULL);
-        CFRunLoopSourceRef runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, _kbModEventTap, 0);
-        CFRunLoopAddSource(CFRunLoopGetCurrent(), runLoopSource, kCFRunLoopDefaultMode);
-        CFRelease(runLoopSource);
+        if (_kbModEventTap == NULL) {
+            /// CGEventTapCreate returns NULL without Accessibility permission.
+            /// Don't build a run loop source from NULL and don't CFRelease(NULL).
+            DDLogError(@"Modifiers: CGEventTapCreate returned NULL (missing Accessibility permission?). Keyboard modifier tracking is disabled.");
+        } else {
+            CFRunLoopSourceRef runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, _kbModEventTap, 0);
+            if (runLoopSource != NULL) {
+                CFRunLoopAddSource(CFRunLoopGetCurrent(), runLoopSource, kCFRunLoopDefaultMode);
+                CFRelease(runLoopSource);
+            } else {
+                DDLogError(@"Modifiers: CFMachPortCreateRunLoopSource returned NULL.");
+            }
+        }
         
 //        /// Enable/Disable eventTap based on Remap.remaps
 //        CGEventTapEnable(_kbModEventTap, false); /// Disable eventTap first (Might prevent `_keyboardModifierEventTap` from always being called twice - Nope doesn't make a difference)
@@ -189,6 +199,17 @@ static CFMachPortRef _kbModEventTap;
     /// TODO: @crash Implement Solution Idea 2.
     
     _kbModPriority = priority;
+
+    /// Implements "Solution Idea 2" from the notes above.
+    /// `_kbModEventTap` is NULL whenever the Post-check init hasn't run, which happens
+    /// when the helper starts without Accessibility permission. Passing NULL to
+    /// CGEventTapEnable dereferences it inside CFMachPortGetContext and SIGSEGVs at 0x8.
+    /// Store the requested priority and bail; it gets applied once the tap is created.
+    if (_kbModEventTap == NULL) {
+        DDLogWarn(@"Modifiers: setKeyboardModifierPriority called before the kb mod event tap exists (no Accessibility permission yet?). Stored priority; skipping CGEventTapEnable.");
+        return;
+    }
+
     CGEventTapEnable(_kbModEventTap, _kbModPriority == kMFModifierPriorityActiveListen);
 }
 

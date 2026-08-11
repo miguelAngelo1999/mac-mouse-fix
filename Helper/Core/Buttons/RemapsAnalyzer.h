@@ -20,6 +20,17 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (void)reload;
 
+#pragma mark Button usage predicates
+
+/// NOTES:
+/// - Both predicates are backed by bitmasks which are recomputed in `+reload`. Before the first `+reload` they answer NO, which makes callers pass the button through untouched. That's the intended fail-safe.
+
+/// Returns YES if `button` appears anywhere in the current remaps – either inside a modification precondition (used as a button modifier) or as a direct trigger (click/hold action).
++ (BOOL)buttonIsUsedAtAll:(NSNumber *)button;
+
+/// Returns YES if `button` is used as the precondition of a modification which contains a drag trigger.
++ (BOOL)buttonIsDragModifier:(NSNumber *)button;
+
 #pragma mark For SwitchMaster
 
 + (BOOL)modificationsModifyButtons:(NSDictionary *)modifications maxButton:(MFMouseButtonNumber)maxButton MF_SWIFT_HIDDEN;

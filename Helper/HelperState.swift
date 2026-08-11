@@ -52,6 +52,7 @@ import CoreGraphics
             let overrides = Config.shared().config[kMFConfigKeyAppOverrides] as? NSDictionary
             if (overrides?.count ?? 0) > 0 {
                 Config.shared().loadOverrides(forApp: bundleID)
+                Scroll.resetState() /// Cancel any in-progress animation from the previous app, so the first scroll in the new app starts fresh with the new config
                 ScrollConfig.reload()
                 Remap.reload()
                 PointerConfig.reload()

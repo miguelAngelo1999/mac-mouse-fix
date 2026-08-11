@@ -142,7 +142,21 @@
         /// Workaround for macOS bug
         ///     If there's still and old version of the helper in System Settings, the user won't be able to trust the new helper. So we remove the old helper from System Settings and add the new one again.
 
-        [HelperServices launchHelperInstanceWithMessage:@"forceUpdateAccessibilitySettings"];
+        /// Only run the destructive tccutil-reset workaround ONCE per helper version.
+        /// `forceUpdateAccessibilitySettings` runs `tccutil reset Accessibility <helperBundleID>`,
+        /// which wipes any grant the user has already made. Running it on every
+        /// permission-less launch creates an endless loop: reset -> user grants ->
+        /// helper restarts -> trust check races TCC and reads false -> reset again.
+        /// The workaround exists for a one-time signing-identity change, so once per
+        /// version is sufficient.
+        NSString *forceUpdateKey = [NSString stringWithFormat:@"MFAccessibilityForceUpdateDoneForBundleVersion_%ld", (long)Locator.bundleVersion];
+        if (![NSUserDefaults.standardUserDefaults boolForKey:forceUpdateKey]) {
+            [NSUserDefaults.standardUserDefaults setBool:YES forKey:forceUpdateKey];
+            DDLogInfo(@"Accessibility Check - Running one-time accessibility force-update for bundleVersion %ld", (long)Locator.bundleVersion);
+            [HelperServices launchHelperInstanceWithMessage:@"forceUpdateAccessibilitySettings"];
+        } else {
+            DDLogInfo(@"Accessibility Check - Skipping accessibility force-update; already done for bundleVersion %ld. Not resetting the user's grant.", (long)Locator.bundleVersion);
+        }
 
         /// Notify main app
         NSDictionary *payload = @{

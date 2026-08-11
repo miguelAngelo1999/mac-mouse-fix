@@ -43,12 +43,8 @@ import CocoaLumberjackSwift
     
     @objc static func reload() {
         
-        /// Guard not equal
-        
         let newConfigRaw = Config.shared().configWithAppOverridesApplied["Scroll"] as! NSDictionary?
-        guard !(_scrollConfigRaw?.isEqual(newConfigRaw) ?? false) else {
-            return
-        }
+        /// Note: equality guard removed — per-app overrides may produce equal Scroll dicts (e.g. reverseDirection=false overriding global false) but still need a fresh ScrollConfig instance to pick up any change.
         
         /// Notes:
         /// - This should be called when the underlying config (which mirrors the config file) changes
@@ -80,8 +76,24 @@ import CocoaLumberjackSwift
             
             /// Cache retrieval failed -> Recalculate result
             
-            /// Copy og settings
+            /// Copy base settings
             let new = shared.copy() as! ScrollConfig
+            
+            /// Apply per-app scroll overrides
+            ///     Resolved at event time from the live config, so no stale-cache/threading issues.
+            if let appOverrides = Config.shared().config["AppOverrides"] as? NSDictionary,
+               let frontmostID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+               let appEntry = appOverrides[frontmostID] as? NSDictionary,
+               let rootDict = appEntry["Root"] as? NSDictionary,
+               let scrollOverride = rootDict["Scroll"] as? NSDictionary {
+                
+                if let rev = scrollOverride["reverseDirection"] as? Bool {
+                    new.u_invertDirection = rev ? kMFScrollInversionInverted : kMFScrollInversionNonInverted
+                }
+                if let mult = (scrollOverride["speedMultiplier"] as? NSNumber)?.doubleValue {
+                    new.u_speedMultiplier = mult
+                }
+            }
             
             /// Declare overridables
             var u_speed = new.u_speed
@@ -293,12 +305,29 @@ import CocoaLumberjackSwift
     
     // MARK: Invert Direction
     
-    @objc lazy var u_invertDirection: MFScrollInversion = {
-        /// This can be used as a factor to invert things. kMFScrollInversionInverted is -1.
-        
-//        if HelperState.shared.isLockedDown { return kMFScrollInversionNonInverted }
-        return c("reverseDirection") as! Bool ? kMFScrollInversionInverted : kMFScrollInversionNonInverted
-    }()
+    private var _u_invertDirection: MFScrollInversion? = nil
+    @objc var u_invertDirection: MFScrollInversion {
+        get {
+            if let v = _u_invertDirection { return v }
+            let val = c("reverseDirection") as? Bool ?? false
+            return val ? kMFScrollInversionInverted : kMFScrollInversionNonInverted
+        }
+        set { _u_invertDirection = newValue }
+    }
+    
+    // MARK: Speed multiplier
+    /// A true linear multiplier on the per-tick scroll distance. Separate from `u_speed`,
+    /// which selects an acceleration-curve preset and only accepts
+    /// "system"/"low"/"medium"/"high". Config key: Scroll.speedMultiplier (Double).
+    private var _u_speedMultiplier: Double? = nil
+    @objc var u_speedMultiplier: Double {
+        get {
+            if let v = _u_speedMultiplier { return v }
+            let raw = (c("speedMultiplier") as? NSNumber)?.doubleValue ?? 1.0
+            return Swift.min(Swift.max(raw, 0.1), 5.0)
+        }
+        set { _u_speedMultiplier = Swift.min(Swift.max(newValue, 0.1), 5.0) }
+    }
     
     // MARK: Old Invert Direction
     /// Rationale: We used to have the user setting be "Natural Direction" but we changed it to being "Reverse Direction". This is so it's more transparent to the user when Mac Mouse Fix is intercepting the scroll input and also to have the SwitchMaster more easily decide when to turn the scrolling tap on or off. Also I think the setting is slightly more intuitive this way.
@@ -493,12 +522,19 @@ import CocoaLumberjackSwift
     /// User settings
     
     @objc lazy var u_speed: MFScrollSpeed = {
-        switch c("speed") as! String {
-        case "system": return kMFScrollSpeedSystem /// Ignore MMF acceleration algorithm and use values provided by macOS
+        /// Never force-cast or fatalError here: a malformed override would crash the helper.
+        guard let s = c("speed") as? String else {
+            DDLogError("ScrollConfig: Scroll.speed is not a String. Falling back to medium.")
+            return kMFScrollSpeedMedium
+        }
+        switch s {
+        case "system": return kMFScrollSpeedSystem
         case "low": return kMFScrollSpeedLow
         case "medium": return kMFScrollSpeedMedium
         case "high": return kMFScrollSpeedHigh
-        default: fatalError()
+        default:
+            DDLogError("ScrollConfig: unknown Scroll.speed '\(s)'. Falling back to medium.")
+            return kMFScrollSpeedMedium
         }
     }()
     @objc lazy var u_precise: Bool = { c("precise") as! Bool }()

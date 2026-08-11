@@ -11,6 +11,7 @@
 #import "ButtonInputReceiver.h"
 #import "SharedUtility.h"
 #import "Mac_Mouse_Fix_Helper-Swift.h"
+#import "RemapsAnalyzer.h"
 
 @implementation ModTapCoordinator {
     ModTapState _state;
@@ -51,7 +52,11 @@
     BOOL layerEnabled = [(id)config(@"General.primaryButtonModifierLayer") boolValue];
     if (!layerEnabled) return NO;
     
-    BOOL isModifierCapableButton = (buttonNumber >= 2 && buttonNumber != 1); /// Buttons 2 (right click), 4, 5, 6+ are usable as modifiers/triggers
+    /// Buttons 4, 5, 6+ are always usable as modifiers/triggers. Button 2 (right click) only counts
+    /// when it's actually configured, otherwise the mod-tap path below would swallow every right-click
+    /// (it drops both the down and the up with no re-injection).
+    BOOL isModifierCapableButton = (buttonNumber >= 2)
+        && (buttonNumber != 2 || [RemapsAnalyzer buttonIsUsedAtAll:@2]);
     BOOL isPrimaryButton = (buttonNumber == 1);
     
     switch (_state) {

@@ -134,7 +134,6 @@ static void fillConfigFromFile() {
         _bundleIDOfAppWhichCausesAppOverride = bundleIDOfCurrentApp;
         loadAppOverridesForApp(bundleIDOfCurrentApp);
         [ConfigFileInterface_Helper updateScrollParameters];
-        [ScrollControl resetDynamicGlobals]; // Not entirely sure if necessary
         return YES;
     }
     
@@ -188,6 +187,16 @@ static void loadAppOverridesForApp(NSString *bundleIdentifier) {
     } else {
         _configWithAppOverridesApplied = _config;
     }
+}
+
+/// Pre-warms the app override state for a given bundle ID.
+/// Call this when the frontmost app changes (e.g. Cmd-Tab, click to focus) so that
+/// the first scroll event doesn't trigger a mid-scroll state reset.
++ (void)preloadOverridesForApp:(NSString *)bundleID {
+    if ([_bundleIDOfAppWhichCausesAppOverride isEqual:bundleID]) return;
+    _bundleIDOfAppWhichCausesAppOverride = bundleID;
+    loadAppOverridesForApp(bundleID);
+    [ConfigFileInterface_Helper updateScrollParameters];
 }
 
 + (void) repairConfigFile:(NSString *)info {
