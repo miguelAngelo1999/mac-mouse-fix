@@ -11,6 +11,8 @@
 #import "Remap.h"
 #import "SharedUtility.h"
 #import "Modifiers.h"
+#import "Config.h"
+#import "Constants.h"
 #import "Mac_Mouse_Fix_Helper-Swift.h"
 #import <stdatomic.h>
 
@@ -57,6 +59,9 @@ static void reloadButtonUsageMasks(void) {
     /// Recompute `_buttonsUsedAtAllMask` and `_buttonsDragModifierMask` from the current remaps.
     ///     Single pass over `remaps.allKeys` (each key is a modification precondition).
     ///     We're defensive about types throughout so that a malformed config can't crash the helper.
+    ///
+    ///     [Per-app remaps] Also scan ALL per-app Remaps arrays and OR their button bits into the masks.
+    ///     This ensures button events are never dropped during the brief window between app switch and Remap.reload.
     
     uint32_t usedAtAll = 0;
     uint32_t dragModifier = 0;
@@ -90,6 +95,52 @@ static void reloadButtonUsageMasks(void) {
                 for (id key in ((NSDictionary *)modification).allKeys) {
                     if (![key isKindOfClass:NSNumber.class]) continue;
                     usedAtAll |= maskBitForButton(((NSNumber *)key).integerValue);
+                }
+            }
+        }
+    }
+    
+    /// [Per-app remaps] Union masks across ALL apps' Remaps arrays
+    /// Scan AppOverrides for every app's Remaps entries and OR their button numbers into the masks.
+    NSDictionary *appOverrides = [Config.shared.config objectForKey:kMFConfigKeyAppOverrides];
+    if ([appOverrides isKindOfClass:NSDictionary.class]) {
+        for (NSString *bundleID in appOverrides) {
+            NSDictionary *appDict = appOverrides[bundleID];
+            if (![appDict isKindOfClass:NSDictionary.class]) continue;
+            NSDictionary *root = appDict[@"Root"];
+            if (![root isKindOfClass:NSDictionary.class]) continue;
+            NSArray *appRemaps = root[kMFConfigKeyRemaps];
+            if (![appRemaps isKindOfClass:NSArray.class]) continue;
+            
+            for (NSDictionary *entry in appRemaps) {
+                if (![entry isKindOfClass:NSDictionary.class]) continue;
+                
+                /// Check for __remove marker — these don't contribute buttons
+                NSDictionary *effect = entry[kMFRemapsKeyEffect];
+                if ([effect isKindOfClass:NSDictionary.class] && [effect[@"__remove"] boolValue]) continue;
+                
+                /// Extract button from trigger
+                id trigger = entry[kMFRemapsKeyTrigger];
+                if ([trigger isKindOfClass:NSDictionary.class]) {
+                    NSNumber *buttonNum = ((NSDictionary *)trigger)[kMFButtonTriggerKeyButtonNumber];
+                    if ([buttonNum isKindOfClass:NSNumber.class]) {
+                        usedAtAll |= maskBitForButton(buttonNum.integerValue);
+                    }
+                }
+                
+                /// Extract buttons from modifiers (buttonModifiers array)
+                NSDictionary *mods = entry[kMFRemapsKeyModificationPrecondition];
+                if ([mods isKindOfClass:NSDictionary.class]) {
+                    NSArray *buttonMods = mods[kMFModificationPreconditionKeyButtons];
+                    if ([buttonMods isKindOfClass:NSArray.class]) {
+                        for (NSDictionary *bm in buttonMods) {
+                            if (![bm isKindOfClass:NSDictionary.class]) continue;
+                            NSNumber *btn = bm[kMFButtonModificationPreconditionKeyButtonNumber];
+                            if ([btn isKindOfClass:NSNumber.class]) {
+                                usedAtAll |= maskBitForButton(btn.integerValue);
+                            }
+                        }
+                    }
                 }
             }
         }

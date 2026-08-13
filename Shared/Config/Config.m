@@ -220,6 +220,7 @@ void commitConfig(void) {
 }
 
 /// Applies AppOverrides from app with `bundleIdentifier` to `self->_config` and writes the result into `_configWithAppOverridesApplied`.
+/// If the per-app override contains a `Remaps` array, a sparse entry-level merge is performed instead of wholesale replacement.
 - (void)loadOverridesForApp:(NSString *)bundleID {
     
     /// Validate
@@ -239,11 +240,85 @@ void commitConfig(void) {
         }
     }
     if (overridesForThisApp) {
-        _configWithAppOverridesApplied = [[SharedUtility dictionaryWithOverridesAppliedFrom:overridesForThisApp to:self->_config] mutableCopy];
+        
+        /// Check if per-app override has a Remaps array (needs sparse merge)
+        NSArray *perAppRemaps = overridesForThisApp[kMFConfigKeyRemaps];
+        
+        if (perAppRemaps && [perAppRemaps isKindOfClass:NSArray.class]) {
+            /// Remove Remaps from overrides before deep merge (we'll handle it separately)
+            NSMutableDictionary *overridesWithoutRemaps = [overridesForThisApp mutableCopy];
+            [overridesWithoutRemaps removeObjectForKey:kMFConfigKeyRemaps];
+            
+            /// Deep merge everything except Remaps
+            NSMutableDictionary *merged;
+            if (overridesWithoutRemaps.count > 0) {
+                merged = [[SharedUtility dictionaryWithOverridesAppliedFrom:overridesWithoutRemaps to:self->_config] mutableCopy];
+            } else {
+                merged = [self->_config mutableCopy];
+            }
+            
+            /// Sparse merge: per-app Remaps entries replace matching global entries (same trigger+modifiers)
+            NSArray *globalRemaps = self->_config[kMFConfigKeyRemaps];
+            NSArray *sparseResult = [self mergeGlobalRemaps:globalRemaps withPerAppRemaps:perAppRemaps];
+            merged[kMFConfigKeyRemaps] = sparseResult;
+            
+            _configWithAppOverridesApplied = merged;
+        } else {
+            /// No per-app Remaps — use standard deep merge (original behaviour)
+            _configWithAppOverridesApplied = [[SharedUtility dictionaryWithOverridesAppliedFrom:overridesForThisApp to:self->_config] mutableCopy];
+        }
     } else {
         _configWithAppOverridesApplied = self->_config;
     }
 #endif
+}
+
+#pragma mark - Sparse Remaps merge
+
+/// Merges per-app Remaps entries into the global Remaps array using sparse override semantics.
+/// Per-app entries with the same trigger+modifiers REPLACE the matching global entry.
+/// Per-app entries with `"effect": {"__remove": true}` REMOVE the matching global entry.
+/// Unmatched per-app entries are appended (new remaps for this app only).
+/// Unmatched global entries are inherited as-is.
+- (NSArray *)mergeGlobalRemaps:(NSArray *)globalRemaps withPerAppRemaps:(NSArray *)perAppRemaps {
+    
+    NSMutableArray *result = globalRemaps ? [globalRemaps mutableCopy] : [NSMutableArray array];
+    
+    for (NSDictionary *perAppEntry in perAppRemaps) {
+        if (![perAppEntry isKindOfClass:NSDictionary.class]) continue;
+        
+        id perAppTrigger = perAppEntry[kMFRemapsKeyTrigger];
+        id perAppMods = perAppEntry[kMFRemapsKeyModificationPrecondition];
+        
+        /// Find matching global entry (same trigger + modifiers)
+        NSUInteger matchIdx = [result indexOfObjectPassingTest:^BOOL(NSDictionary *globalEntry, NSUInteger idx, BOOL *stop) {
+            if (![globalEntry isKindOfClass:NSDictionary.class]) return NO;
+            BOOL triggerMatch = (perAppTrigger == nil && globalEntry[kMFRemapsKeyTrigger] == nil) ||
+                                [globalEntry[kMFRemapsKeyTrigger] isEqual:perAppTrigger];
+            BOOL modsMatch = (perAppMods == nil && globalEntry[kMFRemapsKeyModificationPrecondition] == nil) ||
+                             [globalEntry[kMFRemapsKeyModificationPrecondition] isEqual:perAppMods];
+            return triggerMatch && modsMatch;
+        }];
+        
+        /// Check for __remove marker
+        NSDictionary *effect = perAppEntry[kMFRemapsKeyEffect];
+        BOOL isRemoveMarker = [effect isKindOfClass:NSDictionary.class] && [effect[@"__remove"] boolValue];
+        
+        if (isRemoveMarker) {
+            /// Remove the matching global entry
+            if (matchIdx != NSNotFound) {
+                [result removeObjectAtIndex:matchIdx];
+            }
+        } else if (matchIdx != NSNotFound) {
+            /// Replace matching global entry with per-app entry
+            [result replaceObjectAtIndex:matchIdx withObject:perAppEntry];
+        } else {
+            /// New entry — not in global, append
+            [result addObject:perAppEntry];
+        }
+    }
+    
+    return [result copy];
 }
 
 #pragma mark - Listen to filesystem changes
