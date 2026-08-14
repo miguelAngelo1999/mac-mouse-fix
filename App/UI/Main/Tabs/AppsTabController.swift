@@ -203,13 +203,17 @@ private class ButtonRemapOverride: NSObject {
         case "symbolicHotkey":
             switch variant {
             case 32: return "Mission Control"
-            case 33: return "Application Windows"
-            case 36: return "App Exposé"
-            case 70: return "Mission Control"
-            case 160: return "Show Desktop"
-            case 130: return "Launchpad"
+            case 33: return "App Exposé"
+            case 36: return "Show Desktop"
+            case 70: return "Look Up & Quick Look"
+            case 71: return "App Switcher"
             case 79: return "Move Left a Space"
             case 81: return "Move Right a Space"
+            case 160: return "Launchpad"
+            case 27: return "Cycle Through Windows"
+            case 64: return "Spotlight"
+            case 176: return "Siri"
+            case 163: return "Notification Center"
             default: return "Symbolic Hotkey \(variant)"
             }
         case "smartZoom":
@@ -230,29 +234,30 @@ private class ButtonRemapOverride: NSObject {
     static func dragEffectName(forVariant variant: String) -> String {
         switch variant {
         case "twoFingerSwipe": return "Scroll & Navigate"
-        case "threeFingerSwipe": return "Three Finger Swipe"
+        case "threeFingerSwipe": return "Spaces & Mission Control"
         case "rotateZoom": return "Rotate & Zoom"
         case "volumeBrightness": return "Volume & Brightness"
         case "notificationCenter": return "Notification Center"
-        case "windowMove": return "Window Move"
+        case "windowMove": return "Move Window"
         default: return variant.isEmpty ? "Unknown" : variant
         }
     }
 
     static func scrollEffectName(forVariant variant: String) -> String {
         switch variant {
-        case "zoom": return "Pinch Zoom"
+        case "zoom": return "Zoom In or Out"
         case "rotate": return "Rotate"
-        case "fourFingerPinch": return "Four Finger Pinch"
+        case "fourFingerPinch": return "Desktop & Launchpad"
         default: return variant.isEmpty ? "Unknown" : variant
         }
     }
 
     static let availableEffects: [(name: String, type: String, variant: Int)] = [
+        ("Look Up & Quick Look", "symbolicHotkey", 70),
         ("Mission Control", "symbolicHotkey", 32),
-        ("App Exposé", "symbolicHotkey", 36),
-        ("Show Desktop", "symbolicHotkey", 160),
-        ("Launchpad", "symbolicHotkey", 130),
+        ("App Exposé", "symbolicHotkey", 33),
+        ("Show Desktop", "symbolicHotkey", 36),
+        ("Launchpad", "symbolicHotkey", 160),
         ("Move Left a Space", "symbolicHotkey", 79),
         ("Move Right a Space", "symbolicHotkey", 81),
         ("Smart Zoom", "smartZoom", 0),
@@ -263,17 +268,17 @@ private class ButtonRemapOverride: NSObject {
 
     static let availableDragEffects: [(name: String, variant: String)] = [
         ("Scroll & Navigate", "twoFingerSwipe"),
-        ("Three Finger Swipe", "threeFingerSwipe"),
+        ("Spaces & Mission Control", "threeFingerSwipe"),
         ("Rotate & Zoom", "rotateZoom"),
         ("Volume & Brightness", "volumeBrightness"),
         ("Notification Center", "notificationCenter"),
-        ("Window Move", "windowMove"),
+        ("Move Window", "windowMove"),
     ]
 
     static let availableScrollEffects: [(name: String, variant: String)] = [
-        ("Pinch Zoom", "zoom"),
+        ("Zoom In or Out", "zoom"),
         ("Rotate", "rotate"),
-        ("Four Finger Pinch", "fourFingerPinch"),
+        ("Desktop & Launchpad", "fourFingerPinch"),
     ]
 
     /// Generate a unique key for matching overrides
