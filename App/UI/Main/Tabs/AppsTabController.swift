@@ -99,17 +99,18 @@ private class ButtonRemapOverride: NSObject {
             let buttonMods = modifiers?["buttonModifiers"] as? NSArray
             let firstMod = buttonMods?.firstObject as? NSDictionary
             let btn = firstMod?["button"] as? Int ?? 0
+            let lvl = firstMod?["level"] as? Int ?? 1
 
             if triggerStr == "dragTrigger" {
                 let eff = effect ?? NSDictionary()
                 let effectType = eff["type"] as? String ?? "modifiedDragType"
                 let effectVariantStr = eff["variant"] as? String ?? ""
-                self.init(triggerType: "drag", button: btn, duration: "click", level: 1, effectType: effectType, effectVariant: 0, effectVariantString: effectVariantStr)
+                self.init(triggerType: "drag", button: btn, duration: "click", level: lvl, effectType: effectType, effectVariant: 0, effectVariantString: effectVariantStr)
             } else if triggerStr == "scrollTrigger" {
                 let eff = effect ?? NSDictionary()
                 let effectType = eff["type"] as? String ?? "modifiedScrollEffectModification"
                 let effectVariantStr = eff["variant"] as? String ?? ""
-                self.init(triggerType: "scroll", button: btn, duration: "click", level: 1, effectType: effectType, effectVariant: 0, effectVariantString: effectVariantStr)
+                self.init(triggerType: "scroll", button: btn, duration: "click", level: lvl, effectType: effectType, effectVariant: 0, effectVariantString: effectVariantStr)
             } else {
                 return nil
             }
@@ -138,7 +139,7 @@ private class ButtonRemapOverride: NSObject {
                 "trigger": "dragTrigger",
                 "modifiers": [
                     "buttonModifiers": [
-                        ["button": button]
+                        ["button": button, "level": level]
                     ]
                 ],
                 "effect": effectDict
@@ -148,7 +149,7 @@ private class ButtonRemapOverride: NSObject {
                 "trigger": "scrollTrigger",
                 "modifiers": [
                     "buttonModifiers": [
-                        ["button": button]
+                        ["button": button, "level": level]
                     ]
                 ],
                 "effect": effectDict
@@ -790,6 +791,7 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
                 let buttonMods = modifiers?["buttonModifiers"] as? NSArray
                 let firstMod = buttonMods?.firstObject as? NSDictionary
                 let btn = firstMod?["button"] as? Int ?? 0
+                let lvl = firstMod?["level"] as? Int ?? 1
                 guard btn > 0 else { continue }
 
                 let effect = dict["effect"] as? NSDictionary
@@ -803,7 +805,7 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
                     triggerType: "drag",
                     button: btn,
                     duration: "click",
-                    level: 1,
+                    level: lvl,
                     effectType: effectType,
                     effectVariant: 0,
                     effectVariantString: effectVariantStr
@@ -815,6 +817,7 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
                 let buttonMods = modifiers?["buttonModifiers"] as? NSArray
                 let firstMod = buttonMods?.firstObject as? NSDictionary
                 let btn = firstMod?["button"] as? Int ?? 0
+                let lvl = firstMod?["level"] as? Int ?? 1
                 guard btn > 0 else { continue }
 
                 let effect = dict["effect"] as? NSDictionary
@@ -828,7 +831,7 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
                     triggerType: "scroll",
                     button: btn,
                     duration: "click",
-                    level: 1,
+                    level: lvl,
                     effectType: effectType,
                     effectVariant: 0,
                     effectVariantString: effectVariantStr
