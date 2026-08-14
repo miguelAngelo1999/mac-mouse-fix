@@ -28,58 +28,145 @@ private typealias ScrollDirectionOverride = Bool?
 
 /// Represents a single per-app button remap override
 private class ButtonRemapOverride: NSObject {
+
+    /// "button", "drag", or "scroll"
+    var triggerType: String
+
+    // For button triggers:
     var button: Int
     var duration: String   // "click" or "hold"
     var level: Int
-    var effectType: String // e.g. "symbolicHotkey"
-    var effectVariant: Int // e.g. 36 for App Exposé
+
+    // Effect
+    var effectType: String // e.g. "symbolicHotkey", "modifiedDragType", "modifiedScrollEffectModification"
+    /// For button triggers: Int variant (e.g. 36). For drag/scroll: String variant (e.g. "twoFingerSwipe")
+    var effectVariant: Int
+    var effectVariantString: String
 
     var displayDescription: String {
-        let buttonName = "Button \(button)"
-        let triggerName = duration == "hold" ? "Hold" : (level > 1 ? "Click ×\(level)" : "Click")
-        let effectName = ButtonRemapOverride.effectName(forType: effectType, variant: effectVariant)
-        return "\(buttonName) \(triggerName) → \(effectName)"
+        if effectType == "__remove" {
+            switch triggerType {
+            case "drag": return "Button \(button) + Drag → Disabled"
+            case "scroll": return "Button \(button) + Scroll → Disabled"
+            default:
+                let triggerName = duration == "hold" ? "Hold" : (level > 1 ? "Click ×\(level)" : "Click")
+                return "Button \(button) \(triggerName) → Disabled"
+            }
+        }
+        switch triggerType {
+        case "drag":
+            let effectName = ButtonRemapOverride.dragEffectName(forVariant: effectVariantString)
+            return "Button \(button) + Drag → \(effectName)"
+        case "scroll":
+            let effectName = ButtonRemapOverride.scrollEffectName(forVariant: effectVariantString)
+            return "Button \(button) + Scroll → \(effectName)"
+        default:
+            let triggerName = duration == "hold" ? "Hold" : (level > 1 ? "Click ×\(level)" : "Click")
+            let effectName = ButtonRemapOverride.effectName(forType: effectType, variant: effectVariant)
+            return "Button \(button) \(triggerName) → \(effectName)"
+        }
     }
 
-    init(button: Int, duration: String, level: Int, effectType: String, effectVariant: Int) {
+    init(triggerType: String = "button", button: Int, duration: String = "click", level: Int = 1, effectType: String, effectVariant: Int = 0, effectVariantString: String = "") {
+        self.triggerType = triggerType
         self.button = button
         self.duration = duration
         self.level = level
         self.effectType = effectType
         self.effectVariant = effectVariant
+        self.effectVariantString = effectVariantString
     }
 
     /// Parse from a Remaps array entry dict
     convenience init?(entry: NSDictionary) {
-        guard let trigger = entry["trigger"] as? NSDictionary,
-              let btn = trigger["button"] as? Int,
-              let duration = trigger["duration"] as? String,
-              let level = trigger["level"] as? Int,
-              let effect = entry["effect"] as? NSDictionary else { return nil }
+        let effect = entry["effect"] as? NSDictionary
 
         // Skip __remove markers
-        if effect["__remove"] as? Bool == true { return nil }
+        if effect?["__remove"] as? Bool == true { return nil }
 
-        let effectType = effect["type"] as? String ?? ""
-        let effectVariant = effect["variant"] as? Int ?? 0
-        self.init(button: btn, duration: duration, level: level, effectType: effectType, effectVariant: effectVariant)
+        // Determine trigger type
+        if let trigger = entry["trigger"] as? NSDictionary,
+           let btn = trigger["button"] as? Int,
+           let duration = trigger["duration"] as? String,
+           let level = trigger["level"] as? Int {
+            // Button trigger
+            guard let eff = effect else { return nil }
+            let effectType = eff["type"] as? String ?? ""
+            let effectVariant = eff["variant"] as? Int ?? 0
+            self.init(triggerType: "button", button: btn, duration: duration, level: level, effectType: effectType, effectVariant: effectVariant, effectVariantString: "")
+        } else if let triggerStr = entry["trigger"] as? String {
+            let modifiers = entry["modifiers"] as? NSDictionary
+            let buttonMods = modifiers?["buttonModifiers"] as? NSArray
+            let firstMod = buttonMods?.firstObject as? NSDictionary
+            let btn = firstMod?["button"] as? Int ?? 0
+
+            if triggerStr == "dragTrigger" {
+                let eff = effect ?? NSDictionary()
+                let effectType = eff["type"] as? String ?? "modifiedDragType"
+                let effectVariantStr = eff["variant"] as? String ?? ""
+                self.init(triggerType: "drag", button: btn, duration: "click", level: 1, effectType: effectType, effectVariant: 0, effectVariantString: effectVariantStr)
+            } else if triggerStr == "scrollTrigger" {
+                let eff = effect ?? NSDictionary()
+                let effectType = eff["type"] as? String ?? "modifiedScrollEffectModification"
+                let effectVariantStr = eff["variant"] as? String ?? ""
+                self.init(triggerType: "scroll", button: btn, duration: "click", level: 1, effectType: effectType, effectVariant: 0, effectVariantString: effectVariantStr)
+            } else {
+                return nil
+            }
+        } else {
+            return nil
+        }
     }
 
     /// Convert to config dict format
     func toConfigDict() -> NSDictionary {
-        return [
-            "trigger": [
-                "button": button,
-                "duration": duration,
-                "level": level
-            ],
-            "modifiers": [:] as [String: Any],
-            "effect": [
-                "type": effectType,
-                "variant": effectVariant
-            ]
-        ] as NSDictionary
+        let effectDict: [String: Any]
+        if effectType == "__remove" {
+            effectDict = ["__remove": true]
+        } else {
+            switch triggerType {
+            case "drag", "scroll":
+                effectDict = ["type": effectType, "variant": effectVariantString]
+            default:
+                effectDict = ["type": effectType, "variant": effectVariant]
+            }
+        }
+
+        switch triggerType {
+        case "drag":
+            return [
+                "trigger": "dragTrigger",
+                "modifiers": [
+                    "buttonModifiers": [
+                        ["button": button]
+                    ]
+                ],
+                "effect": effectDict
+            ] as NSDictionary
+        case "scroll":
+            return [
+                "trigger": "scrollTrigger",
+                "modifiers": [
+                    "buttonModifiers": [
+                        ["button": button]
+                    ]
+                ],
+                "effect": effectDict
+            ] as NSDictionary
+        default:
+            return [
+                "trigger": [
+                    "button": button,
+                    "duration": duration,
+                    "level": level
+                ],
+                "modifiers": [:] as [String: Any],
+                "effect": effectDict
+            ] as NSDictionary
+        }
     }
+
+    // MARK: Effect name helpers
 
     static func effectName(forType type: String, variant: Int) -> String {
         switch type {
@@ -110,6 +197,27 @@ private class ButtonRemapOverride: NSObject {
         }
     }
 
+    static func dragEffectName(forVariant variant: String) -> String {
+        switch variant {
+        case "twoFingerSwipe": return "Scroll & Navigate"
+        case "threeFingerSwipe": return "Three Finger Swipe"
+        case "rotateZoom": return "Rotate & Zoom"
+        case "volumeBrightness": return "Volume & Brightness"
+        case "notificationCenter": return "Notification Center"
+        case "windowMove": return "Window Move"
+        default: return variant.isEmpty ? "Unknown" : variant
+        }
+    }
+
+    static func scrollEffectName(forVariant variant: String) -> String {
+        switch variant {
+        case "zoom": return "Pinch Zoom"
+        case "rotate": return "Rotate"
+        case "fourFingerPinch": return "Four Finger Pinch"
+        default: return variant.isEmpty ? "Unknown" : variant
+        }
+    }
+
     static let availableEffects: [(name: String, type: String, variant: Int)] = [
         ("Mission Control", "symbolicHotkey", 32),
         ("App Exposé", "symbolicHotkey", 36),
@@ -122,6 +230,52 @@ private class ButtonRemapOverride: NSObject {
         ("Forward", "navigationSwipe", 2),
         ("Middle Click", "mouseButton", 3),
     ]
+
+    static let availableDragEffects: [(name: String, variant: String)] = [
+        ("Scroll & Navigate", "twoFingerSwipe"),
+        ("Three Finger Swipe", "threeFingerSwipe"),
+        ("Rotate & Zoom", "rotateZoom"),
+        ("Volume & Brightness", "volumeBrightness"),
+        ("Notification Center", "notificationCenter"),
+        ("Window Move", "windowMove"),
+    ]
+
+    static let availableScrollEffects: [(name: String, variant: String)] = [
+        ("Pinch Zoom", "zoom"),
+        ("Rotate", "rotate"),
+        ("Four Finger Pinch", "fourFingerPinch"),
+    ]
+
+    /// Generate a unique key for matching overrides
+    var matchKey: String {
+        switch triggerType {
+        case "drag": return "drag-\(button)"
+        case "scroll": return "scroll-\(button)"
+        default: return "button-\(button)-\(duration)-\(level)"
+        }
+    }
+}
+
+// MARK: - Global Remap Entry (for the first menu)
+
+/// Represents a parsed global remap entry for display in the "+" menu
+private struct GlobalRemapEntry {
+    var displayString: String
+    var triggerType: String  // "button", "drag", "scroll"
+    var button: Int
+    var duration: String
+    var level: Int
+    var effectType: String
+    var effectVariant: Int
+    var effectVariantString: String
+
+    var matchKey: String {
+        switch triggerType {
+        case "drag": return "drag-\(button)"
+        case "scroll": return "scroll-\(button)"
+        default: return "button-\(button)-\(duration)-\(level)"
+        }
+    }
 }
 
 // MARK: - App Row Model
@@ -569,18 +723,12 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
         row.scrollSpeedMultiplier = snapped
         speedLabel.stringValue = String(format: "%.1f×", snapped)
 
-        /// Coalesce writes. `saveToConfig()` calls `commitConfig()`, which synchronously
-        /// writes the plist, messages the helper and reloads all derived state. Doing that
-        /// on every continuous drag callback loses intermediate values, so persist exactly
-        /// once shortly after the user settles. Debouncing rather than gating on
-        /// `.leftMouseDragged` means we do not depend on AppKit sending a terminal action
-        /// on mouse-up.
+        /// Coalesce writes. Debounce so we persist once shortly after the user settles.
         let bundleID = row.bundleID
         pendingSpeedSave?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
             self.pendingSpeedSave = nil
-            /// Selection may have moved on while the write was pending.
             guard self.selectedRow()?.bundleID == bundleID else { return }
             self.saveToConfig()
         }
@@ -594,79 +742,276 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
         updateDetail()
     }
 
-    // MARK: Button Override Actions
+    // MARK: Button Override Actions — New 2-Step Flow
+
+    /// Read global remaps and return parsed entries for display
+    private func readGlobalRemapEntries() -> [GlobalRemapEntry] {
+        let globalRemaps = Config.shared().config["Remaps"] as? NSArray ?? NSArray()
+        var entries: [GlobalRemapEntry] = []
+
+        for item in globalRemaps {
+            guard let dict = item as? NSDictionary else { continue }
+
+            // Button trigger
+            if let trigger = dict["trigger"] as? NSDictionary,
+               let btn = trigger["button"] as? Int,
+               let duration = trigger["duration"] as? String,
+               let level = trigger["level"] as? Int {
+
+                guard let effect = dict["effect"] as? NSDictionary else { continue }
+                let effectType = effect["type"] as? String ?? ""
+                let effectVariant = effect["variant"] as? Int ?? 0
+                let effectName = ButtonRemapOverride.effectName(forType: effectType, variant: effectVariant)
+
+                let triggerName: String
+                if duration == "hold" {
+                    triggerName = "Hold"
+                } else if level > 1 {
+                    triggerName = "Click ×\(level)"
+                } else {
+                    triggerName = "Click"
+                }
+
+                let display = "Button \(btn) \(triggerName) → \(effectName)"
+                entries.append(GlobalRemapEntry(
+                    displayString: display,
+                    triggerType: "button",
+                    button: btn,
+                    duration: duration,
+                    level: level,
+                    effectType: effectType,
+                    effectVariant: effectVariant,
+                    effectVariantString: ""
+                ))
+            }
+            // Drag trigger
+            else if let triggerStr = dict["trigger"] as? String, triggerStr == "dragTrigger" {
+                let modifiers = dict["modifiers"] as? NSDictionary
+                let buttonMods = modifiers?["buttonModifiers"] as? NSArray
+                let firstMod = buttonMods?.firstObject as? NSDictionary
+                let btn = firstMod?["button"] as? Int ?? 0
+                guard btn > 0 else { continue }
+
+                let effect = dict["effect"] as? NSDictionary
+                let effectType = effect?["type"] as? String ?? "modifiedDragType"
+                let effectVariantStr = effect?["variant"] as? String ?? ""
+                let effectName = ButtonRemapOverride.dragEffectName(forVariant: effectVariantStr)
+
+                let display = "Button \(btn) + Drag → \(effectName)"
+                entries.append(GlobalRemapEntry(
+                    displayString: display,
+                    triggerType: "drag",
+                    button: btn,
+                    duration: "click",
+                    level: 1,
+                    effectType: effectType,
+                    effectVariant: 0,
+                    effectVariantString: effectVariantStr
+                ))
+            }
+            // Scroll trigger
+            else if let triggerStr = dict["trigger"] as? String, triggerStr == "scrollTrigger" {
+                let modifiers = dict["modifiers"] as? NSDictionary
+                let buttonMods = modifiers?["buttonModifiers"] as? NSArray
+                let firstMod = buttonMods?.firstObject as? NSDictionary
+                let btn = firstMod?["button"] as? Int ?? 0
+                guard btn > 0 else { continue }
+
+                let effect = dict["effect"] as? NSDictionary
+                let effectType = effect?["type"] as? String ?? "modifiedScrollEffectModification"
+                let effectVariantStr = effect?["variant"] as? String ?? ""
+                let effectName = ButtonRemapOverride.scrollEffectName(forVariant: effectVariantStr)
+
+                let display = "Button \(btn) + Scroll → \(effectName)"
+                entries.append(GlobalRemapEntry(
+                    displayString: display,
+                    triggerType: "scroll",
+                    button: btn,
+                    duration: "click",
+                    level: 1,
+                    effectType: effectType,
+                    effectVariant: 0,
+                    effectVariantString: effectVariantStr
+                ))
+            }
+        }
+
+        return entries
+    }
 
     @objc private func addButtonOverride() {
         guard let row = selectedRow() else { return }
 
+        let globalEntries = readGlobalRemapEntries()
+        if globalEntries.isEmpty { return }
+
+        // Build set of already-overridden match keys
+        let overriddenKeys = Set(row.buttonRemapOverrides.map { $0.matchKey })
+
         let menu = NSMenu()
-        for (idx, effect) in ButtonRemapOverride.availableEffects.enumerated() {
-            let item = NSMenuItem(title: effect.name, action: #selector(addOverrideFromMenu(_:)), keyEquivalent: "")
+        menu.autoenablesItems = false
+
+        for (idx, entry) in globalEntries.enumerated() {
+            let item = NSMenuItem(title: entry.displayString, action: #selector(globalRemapSelected(_:)), keyEquivalent: "")
             item.target = self
             item.tag = idx
+            item.representedObject = entry as AnyObject
+
+            // Gray out already-overridden entries
+            if overriddenKeys.contains(entry.matchKey) {
+                item.isEnabled = false
+                item.title = "\(entry.displayString) ✓"
+            }
+
             menu.addItem(item)
         }
+
+        if menu.items.allSatisfy({ !$0.isEnabled }) {
+            let allDone = NSMenuItem(title: NSLocalizedString("apps-tab.all-overridden", value: "All actions already overridden", comment: ""), action: nil, keyEquivalent: "")
+            allDone.isEnabled = false
+            menu.insertItem(allDone, at: 0)
+            menu.insertItem(NSMenuItem.separator(), at: 1)
+        }
+
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: addOverrideBtn)
     }
 
-    @objc private func addOverrideFromMenu(_ sender: NSMenuItem) {
+    /// Step 1 complete — user picked a global remap. Now show replacement effects.
+    @objc private func globalRemapSelected(_ sender: NSMenuItem) {
         guard let row = selectedRow() else { return }
-        let effectInfo = ButtonRemapOverride.availableEffects[sender.tag]
 
-        // Show button picker alert
-        let alert = NSAlert()
-        alert.messageText = NSLocalizedString("apps-tab.pick-button-title", value: "Choose Button & Trigger", comment: "")
-        alert.informativeText = NSLocalizedString("apps-tab.pick-button-info", value: "Select which button and trigger type for this override.", comment: "")
+        // Recover the GlobalRemapEntry from representedObject — stored as fields in the tag
+        let globalEntries = readGlobalRemapEntries()
+        guard sender.tag >= 0 && sender.tag < globalEntries.count else { return }
+        let entry = globalEntries[sender.tag]
 
-        let accessoryView = NSStackView()
-        accessoryView.orientation = .vertical
-        accessoryView.spacing = 8
+        let menu = NSMenu()
+        menu.autoenablesItems = false
 
-        let buttonPopup = NSPopUpButton()
-        for b in 3...9 {
-            buttonPopup.addItem(withTitle: "Button \(b)")
-            buttonPopup.lastItem?.tag = b
+        // Add "Disable (remove)" at the top
+        let disableItem = NSMenuItem(title: NSLocalizedString("apps-tab.disable-effect", value: "Disable (remove)", comment: ""), action: #selector(replacementEffectSelected(_:)), keyEquivalent: "")
+        disableItem.target = self
+        disableItem.representedObject = ["entry": entry, "action": "disable"] as [String: Any]
+        menu.addItem(disableItem)
+        menu.addItem(NSMenuItem.separator())
+
+        switch entry.triggerType {
+        case "drag":
+            for effect in ButtonRemapOverride.availableDragEffects {
+                let item = NSMenuItem(title: effect.name, action: #selector(replacementEffectSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = [
+                    "entry": entry,
+                    "action": "replace",
+                    "effectType": "modifiedDragType",
+                    "effectVariantString": effect.variant
+                ] as [String: Any]
+                // Gray out the current effect
+                if effect.variant == entry.effectVariantString {
+                    item.state = .on
+                }
+                menu.addItem(item)
+            }
+        case "scroll":
+            for effect in ButtonRemapOverride.availableScrollEffects {
+                let item = NSMenuItem(title: effect.name, action: #selector(replacementEffectSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = [
+                    "entry": entry,
+                    "action": "replace",
+                    "effectType": "modifiedScrollEffectModification",
+                    "effectVariantString": effect.variant
+                ] as [String: Any]
+                if effect.variant == entry.effectVariantString {
+                    item.state = .on
+                }
+                menu.addItem(item)
+            }
+        default:
+            // Button trigger — use availableEffects
+            for effect in ButtonRemapOverride.availableEffects {
+                let item = NSMenuItem(title: effect.name, action: #selector(replacementEffectSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = [
+                    "entry": entry,
+                    "action": "replace",
+                    "effectType": effect.type,
+                    "effectVariant": effect.variant
+                ] as [String: Any]
+                // Gray out the current effect
+                if effect.type == entry.effectType && effect.variant == entry.effectVariant {
+                    item.state = .on
+                }
+                menu.addItem(item)
+            }
         }
 
-        let triggerPopup = NSPopUpButton()
-        triggerPopup.addItem(withTitle: "Click")
-        triggerPopup.lastItem?.representedObject = "click" as NSString
-        triggerPopup.addItem(withTitle: "Hold")
-        triggerPopup.lastItem?.representedObject = "hold" as NSString
-        triggerPopup.addItem(withTitle: "Double Click")
-        triggerPopup.lastItem?.representedObject = "doubleclick" as NSString
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: addOverrideBtn)
+    }
 
-        let btnRow = NSStackView()
-        btnRow.orientation = .horizontal
-        btnRow.spacing = 8
-        btnRow.addArrangedSubview(NSTextField(labelWithString: "Button:"))
-        btnRow.addArrangedSubview(buttonPopup)
+    /// Step 2 complete — user picked a replacement effect. Create the override and save.
+    @objc private func replacementEffectSelected(_ sender: NSMenuItem) {
+        guard let row = selectedRow(),
+              let info = sender.representedObject as? [String: Any],
+              let entry = info["entry"] as? GlobalRemapEntry,
+              let action = info["action"] as? String else { return }
 
-        let trigRow = NSStackView()
-        trigRow.orientation = .horizontal
-        trigRow.spacing = 8
-        trigRow.addArrangedSubview(NSTextField(labelWithString: "Trigger:"))
-        trigRow.addArrangedSubview(triggerPopup)
+        let override: ButtonRemapOverride
 
-        accessoryView.addArrangedSubview(btnRow)
-        accessoryView.addArrangedSubview(trigRow)
-        alert.accessoryView = accessoryView
-        alert.addButton(withTitle: NSLocalizedString("apps-tab.add-btn", value: "Add", comment: ""))
-        alert.addButton(withTitle: NSLocalizedString("apps-tab.cancel-btn", value: "Cancel", comment: ""))
-
-        guard let window = view.window else { return }
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self = self, response == .alertFirstButtonReturn else { return }
-            let buttonNum = buttonPopup.selectedItem?.tag ?? 4
-            let triggerStr = (triggerPopup.selectedItem?.representedObject as? String) ?? "click"
-            let level = (triggerStr == "doubleclick") ? 2 : 1
-            let duration = (triggerStr == "hold") ? "hold" : "click"
-
-            let override = ButtonRemapOverride(button: buttonNum, duration: duration, level: level, effectType: effectInfo.type, effectVariant: effectInfo.variant)
-            row.buttonRemapOverrides.append(override)
-            self.buttonOverrideTableView.reloadData()
-            self.saveToConfig()
+        if action == "disable" {
+            // Create an override with __remove marker — but we'll handle this differently:
+            // For "Disable", we create an override that sets the effect to a no-op.
+            // Actually, per the config format, we set effect to ["__remove": true] to remove it.
+            // But our model doesn't support that directly. Instead, store a special effectType.
+            override = ButtonRemapOverride(
+                triggerType: entry.triggerType,
+                button: entry.button,
+                duration: entry.duration,
+                level: entry.level,
+                effectType: "__remove",
+                effectVariant: 0,
+                effectVariantString: ""
+            )
+        } else {
+            // Replace with new effect
+            switch entry.triggerType {
+            case "drag":
+                let effectType = info["effectType"] as? String ?? "modifiedDragType"
+                let effectVariantStr = info["effectVariantString"] as? String ?? ""
+                override = ButtonRemapOverride(
+                    triggerType: "drag",
+                    button: entry.button,
+                    effectType: effectType,
+                    effectVariantString: effectVariantStr
+                )
+            case "scroll":
+                let effectType = info["effectType"] as? String ?? "modifiedScrollEffectModification"
+                let effectVariantStr = info["effectVariantString"] as? String ?? ""
+                override = ButtonRemapOverride(
+                    triggerType: "scroll",
+                    button: entry.button,
+                    effectType: effectType,
+                    effectVariantString: effectVariantStr
+                )
+            default:
+                let effectType = info["effectType"] as? String ?? ""
+                let effectVariant = info["effectVariant"] as? Int ?? 0
+                override = ButtonRemapOverride(
+                    triggerType: "button",
+                    button: entry.button,
+                    duration: entry.duration,
+                    level: entry.level,
+                    effectType: effectType,
+                    effectVariant: effectVariant
+                )
+            }
         }
+
+        // Remove existing override for same trigger if any
+        row.buttonRemapOverrides.removeAll { $0.matchKey == override.matchKey }
+        row.buttonRemapOverrides.append(override)
+        buttonOverrideTableView.reloadData()
+        saveToConfig()
     }
 
     @objc private func removeButtonOverride() {
