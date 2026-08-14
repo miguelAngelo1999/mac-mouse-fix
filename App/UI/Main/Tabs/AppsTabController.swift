@@ -62,7 +62,7 @@ private class ButtonRemapOverride: NSObject {
             return "Button \(button) + Scroll → \(effectName)"
         default:
             let triggerName = duration == "hold" ? "Hold" : (level > 1 ? "Click ×\(level)" : "Click")
-            let effectName = ButtonRemapOverride.effectName(forType: effectType, variant: effectVariant)
+            let effectName = ButtonRemapOverride.effectName(forType: effectType, variant: effectVariant, variantString: effectVariantString)
             return "Button \(button) \(triggerName) → \(effectName)"
         }
     }
@@ -89,11 +89,24 @@ private class ButtonRemapOverride: NSObject {
            let btn = trigger["button"] as? Int,
            let duration = trigger["duration"] as? String,
            let level = trigger["level"] as? Int {
-            // Button trigger
+            // Button trigger — different effect types have different formats
             guard let eff = effect else { return nil }
             let effectType = eff["type"] as? String ?? ""
-            let effectVariant = eff["variant"] as? Int ?? 0
-            self.init(triggerType: "button", button: btn, duration: duration, level: level, effectType: effectType, effectVariant: effectVariant, effectVariantString: "")
+            var effectVariant = 0
+            var effectVariantStr = ""
+            switch effectType {
+            case "symbolicHotkey":
+                effectVariant = eff["variant"] as? Int ?? 0
+            case "mouseButton":
+                effectVariant = eff["button"] as? Int ?? 0
+            case "navigationSwipe":
+                effectVariantStr = eff["variant"] as? String ?? ""
+            case "smartZoom":
+                break // no variant
+            default:
+                effectVariant = eff["variant"] as? Int ?? 0
+            }
+            self.init(triggerType: "button", button: btn, duration: duration, level: level, effectType: effectType, effectVariant: effectVariant, effectVariantString: effectVariantStr)
         } else if let triggerStr = entry["trigger"] as? String {
             let modifiers = entry["modifiers"] as? NSDictionary
             let buttonMods = modifiers?["buttonModifiers"] as? NSArray
@@ -102,15 +115,15 @@ private class ButtonRemapOverride: NSObject {
             let lvl = firstMod?["level"] as? Int ?? 1
 
             if triggerStr == "dragTrigger" {
+                // Actual format: {"modifiedDragType": "twoFingerSwipe"}
                 let eff = effect ?? NSDictionary()
-                let effectType = eff["type"] as? String ?? "modifiedDragType"
-                let effectVariantStr = eff["variant"] as? String ?? ""
-                self.init(triggerType: "drag", button: btn, duration: "click", level: lvl, effectType: effectType, effectVariant: 0, effectVariantString: effectVariantStr)
+                let effectVariantStr = eff["modifiedDragType"] as? String ?? ""
+                self.init(triggerType: "drag", button: btn, duration: "click", level: lvl, effectType: "modifiedDragType", effectVariant: 0, effectVariantString: effectVariantStr)
             } else if triggerStr == "scrollTrigger" {
+                // Actual format: {"modifiedScrollEffectModification": "zoom"}
                 let eff = effect ?? NSDictionary()
-                let effectType = eff["type"] as? String ?? "modifiedScrollEffectModification"
-                let effectVariantStr = eff["variant"] as? String ?? ""
-                self.init(triggerType: "scroll", button: btn, duration: "click", level: lvl, effectType: effectType, effectVariant: 0, effectVariantString: effectVariantStr)
+                let effectVariantStr = eff["modifiedScrollEffectModification"] as? String ?? ""
+                self.init(triggerType: "scroll", button: btn, duration: "click", level: lvl, effectType: "modifiedScrollEffectModification", effectVariant: 0, effectVariantString: effectVariantStr)
             } else {
                 return nil
             }
@@ -126,10 +139,26 @@ private class ButtonRemapOverride: NSObject {
             effectDict = ["__remove": true]
         } else {
             switch triggerType {
-            case "drag", "scroll":
-                effectDict = ["type": effectType, "variant": effectVariantString]
+            case "drag":
+                // Actual format: {"modifiedDragType": "twoFingerSwipe"}
+                effectDict = ["modifiedDragType": effectVariantString]
+            case "scroll":
+                // Actual format: {"modifiedScrollEffectModification": "zoom"}
+                effectDict = ["modifiedScrollEffectModification": effectVariantString]
             default:
-                effectDict = ["type": effectType, "variant": effectVariant]
+                // Button triggers — format depends on effectType
+                switch effectType {
+                case "symbolicHotkey":
+                    effectDict = ["type": "symbolicHotkey", "variant": effectVariant]
+                case "smartZoom":
+                    effectDict = ["type": "smartZoom"]
+                case "mouseButton":
+                    effectDict = ["type": "mouseButton", "button": effectVariant, "nOfClicks": 1]
+                case "navigationSwipe":
+                    effectDict = ["type": "navigationSwipe", "variant": effectVariantString]
+                default:
+                    effectDict = ["type": effectType, "variant": effectVariant]
+                }
             }
         }
 
@@ -169,7 +198,7 @@ private class ButtonRemapOverride: NSObject {
 
     // MARK: Effect name helpers
 
-    static func effectName(forType type: String, variant: Int) -> String {
+    static func effectName(forType type: String, variant: Int, variantString: String = "") -> String {
         switch type {
         case "symbolicHotkey":
             switch variant {
@@ -186,12 +215,12 @@ private class ButtonRemapOverride: NSObject {
         case "smartZoom":
             return "Smart Zoom"
         case "mouseButton":
-            return "Mouse Button \(variant)"
+            return variant == 3 ? "Middle Click" : "Mouse Button \(variant)"
         case "navigationSwipe":
-            switch variant {
-            case 1: return "Back"
-            case 2: return "Forward"
-            default: return "Nav Swipe \(variant)"
+            switch variantString {
+            case "left": return "Back"
+            case "right": return "Forward"
+            default: return "Nav Swipe"
             }
         default:
             return "\(type) (\(variant))"
@@ -761,8 +790,21 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
 
                 guard let effect = dict["effect"] as? NSDictionary else { continue }
                 let effectType = effect["type"] as? String ?? ""
-                let effectVariant = effect["variant"] as? Int ?? 0
-                let effectName = ButtonRemapOverride.effectName(forType: effectType, variant: effectVariant)
+                var effectVariant = 0
+                var effectVariantStr = ""
+                switch effectType {
+                case "symbolicHotkey":
+                    effectVariant = effect["variant"] as? Int ?? 0
+                case "mouseButton":
+                    effectVariant = effect["button"] as? Int ?? 0
+                case "navigationSwipe":
+                    effectVariantStr = effect["variant"] as? String ?? ""
+                case "smartZoom":
+                    break
+                default:
+                    effectVariant = effect["variant"] as? Int ?? 0
+                }
+                let effectName = ButtonRemapOverride.effectName(forType: effectType, variant: effectVariant, variantString: effectVariantStr)
 
                 let triggerName: String
                 if duration == "hold" {
@@ -782,7 +824,7 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
                     level: level,
                     effectType: effectType,
                     effectVariant: effectVariant,
-                    effectVariantString: ""
+                    effectVariantString: effectVariantStr
                 ))
             }
             // Drag trigger
@@ -794,9 +836,9 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
                 let lvl = firstMod?["level"] as? Int ?? 1
                 guard btn > 0 else { continue }
 
+                // Actual format: {"modifiedDragType": "twoFingerSwipe"}
                 let effect = dict["effect"] as? NSDictionary
-                let effectType = effect?["type"] as? String ?? "modifiedDragType"
-                let effectVariantStr = effect?["variant"] as? String ?? ""
+                let effectVariantStr = effect?["modifiedDragType"] as? String ?? ""
                 let effectName = ButtonRemapOverride.dragEffectName(forVariant: effectVariantStr)
 
                 let display = "Button \(btn) + Drag → \(effectName)"
@@ -806,7 +848,7 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
                     button: btn,
                     duration: "click",
                     level: lvl,
-                    effectType: effectType,
+                    effectType: "modifiedDragType",
                     effectVariant: 0,
                     effectVariantString: effectVariantStr
                 ))
@@ -820,9 +862,9 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
                 let lvl = firstMod?["level"] as? Int ?? 1
                 guard btn > 0 else { continue }
 
+                // Actual format: {"modifiedScrollEffectModification": "zoom"}
                 let effect = dict["effect"] as? NSDictionary
-                let effectType = effect?["type"] as? String ?? "modifiedScrollEffectModification"
-                let effectVariantStr = effect?["variant"] as? String ?? ""
+                let effectVariantStr = effect?["modifiedScrollEffectModification"] as? String ?? ""
                 let effectName = ButtonRemapOverride.scrollEffectName(forVariant: effectVariantStr)
 
                 let display = "Button \(btn) + Scroll → \(effectName)"
@@ -832,7 +874,7 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
                     button: btn,
                     duration: "click",
                     level: lvl,
-                    effectType: effectType,
+                    effectType: "modifiedScrollEffectModification",
                     effectVariant: 0,
                     effectVariantString: effectVariantStr
                 ))
@@ -939,11 +981,16 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
                     "entry": entry,
                     "action": "replace",
                     "effectType": effect.type,
-                    "effectVariant": effect.variant
+                    "effectVariant": effect.variant,
+                    "effectVariantString": effect.type == "navigationSwipe" ? (effect.variant == 1 ? "left" : "right") : ""
                 ] as [String: Any]
                 // Gray out the current effect
                 if effect.type == entry.effectType && effect.variant == entry.effectVariant {
                     item.state = .on
+                } else if effect.type == "navigationSwipe" && entry.effectType == "navigationSwipe" {
+                    let entryDir = entry.effectVariantString
+                    let effectDir = effect.variant == 1 ? "left" : "right"
+                    if entryDir == effectDir { item.state = .on }
                 }
                 menu.addItem(item)
             }
@@ -999,13 +1046,15 @@ class AppsTabController: NSViewController, NSTableViewDataSource, NSTableViewDel
             default:
                 let effectType = info["effectType"] as? String ?? ""
                 let effectVariant = info["effectVariant"] as? Int ?? 0
+                let effectVariantStr = info["effectVariantString"] as? String ?? ""
                 override = ButtonRemapOverride(
                     triggerType: "button",
                     button: entry.button,
                     duration: entry.duration,
                     level: entry.level,
                     effectType: effectType,
-                    effectVariant: effectVariant
+                    effectVariant: effectVariant,
+                    effectVariantString: effectVariantStr
                 )
             }
         }
