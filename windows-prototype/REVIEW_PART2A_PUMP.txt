@@ -1,0 +1,939 @@
+MMF WINDOWS SCROLL-PHYSICS REVIEW — PART 2A (PUMP / PHYSICS / CONFIG / UI / S6 / P2)
+Source tree: 5f723c36d03b7afed6f729925a3d88be1e8c3787
+L<n>: = REAL source line number at that commit.
+
+========================================================================
+PtpScrollSession.cs [L385-700] AddPhysicsWheel + PumpLoop head
+========================================================================
+L385:         // Direction-reversal flags set by AddPhysicsWheel and consumed by the
+L386:         // pump at the top of a frame: when the user flips scroll direction the
+L387:         // stale opposing velocity/backlog on that axis is zeroed so the reversal
+L388:         // feels crisp and instant (like macOS) WITHOUT lifting the fingers.
+L389:         private bool _reverseX;
+L390:         private bool _reverseY;
+L391:         // Monotonic timestamp (QPC ticks) of the last input, for the idle check.
+L392:         private long _lastInputTicks;
+L393:         // Cached QPC frequency (ticks/sec) so AddPhysicsWheel can convert input
+L394:         // intervals to seconds without a kernel call on every event.
+L395:         private double _qpcFreqCached;
+L396:         private int _submitted;
+L397:         private int _failed;
+L398:         // Mid-spin clutch state (protected by _gate): carries fresh opposite-side
+L399:         // start position and velocity into the next stroke without losing
+L400:         // remaining _targetX/_targetY backlog.
+L401:         private bool _clutchPending;
+L402:         private double _clutchStartY = double.NaN;
+L403:         private double _clutchStartX = double.NaN;
+L404:         private double _clutchCarryVelY;
+L405:         private double _clutchCarryVelX;
+L406:         private int _clutchCycleCount;
+L407:         private long _clutchDecisionTicks;
+L408:         private int _consecutiveClutches;
+L409:         private int _lastClutchDirY;
+L410:         private int _lastClutchDirX;
+L411:         // Alternated per clutch stroke (0/1 <-> 2/3, legal under HidDescriptor
+L412:         // ContactId max=15) so rapid re-touches never alias in the host stack.
+L413:         private byte _contactBaseId;
+L414:         // Health: trips false if the pump throws or IOCTLs fail repeatedly, so
+L415:         // the hook stops swallowing wheel events and scrolling falls back to
+L416:         // native pass-through instead of dying.
+L417:         private volatile bool _healthy = true;
+L418:         private int _consecutiveIoFail;
+L419:         // Raw-delta and input-vs-output accounting for the current session
+L420:         // (reset at session start).
+L421:         private int _rawEventCount;
+L422:         private double _rawMin;
+L423:         private double _rawMax;
+L424:         private double _inRawSum;
+L425:         private double _inUnitsTotal;
+L426:         private double _droppedUnits;
+L427:         private int _outFrames;
+L428:         private double _outUnitsTotal;
+L429:         private int _ioctlFailSession;
+L430:         private double _maxIoctlMs;
+L431:         private double _qpcFreqIo;
+L432: 
+L433:         public PtpScrollSession(IPtpTransport ptp, LogFn log)
+L434:         {
+L435:             _ptp = ptp;
+L436:             _transportDetached = (ptp == null);
+L437:             _log = log;
+L438:             // Pre-warm the persistent pump so the FIRST scroll of the session
+L439:             // does not pay the thread-spawn cost on its critical path (that
+L440:             // spawn ran lazily inside the WH_MOUSE_LL callback on first input).
+L441:             // The pump thread is IsBackground = true (see EnsurePump), so a
+L442:             // parked pump never blocks process exit during --physics-test or
+L443:             // --cid-probe. Guard on a live connection so a session constructed
+L444:             // without a connected driver never spawns a pump at all.
+L445:             if (ptp != null && ptp.IsConnected) EnsurePump();
+L446:         }
+L447: 
+L448:         public bool Healthy { get { return _healthy; } }
+L449: 
+L450:         /// <summary>
+L451:         /// Safely stops any active scroll session and swaps the underlying PTP
+L452:         /// transport without tearing down the persistent pump thread.
+L453:         /// Pass null to detach when switching to SmoothWheel fallback.
+L454:         /// </summary>
+L455:         public void SetTransport(IPtpTransport transport)
+L456:         {
+L457:             if (_disposed) return;
+L458:             if (transport == null)
+L459:             {
+L460:                 _transportDetached = true;
+L461:             }
+L462:             PreemptAndWaitIdle(300);
+L463:             lock (_gate)
+L464:             {
+L465:                 _ptp = transport;
+L466:                 _transportDetached = (transport == null);
+L467:                 _healthy = true;
+L468:                 _consecutiveIoFail = 0;
+L469:                 _active = false;
+L470:                 _targetX = 0.0;
+L471:                 _targetY = 0.0;
+L472:                 _directFlingActive = false;
+L473:                 _directFlingEnded = false;
+L474:                 _suppressReleaseMomentum = false;
+L475:                 _panHoldActive = false;
+L476:                 _panHoldLastActivityTicks = 0;
+L477:                 _directFlingDx = 0.0;
+L478:                 _directFlingDy = 0.0;
+L479:                 _reverseX = false;
+L480:                 _reverseY = false;
+L481:                 _clutchPending = false;
+L482:                 _clutchStartY = double.NaN;
+L483:                 _clutchStartX = double.NaN;
+L484:                 _clutchCarryVelY = 0.0;
+L485:                 _clutchCarryVelX = 0.0;
+L486:                 _clutchDecisionTicks = 0;
+L487:                 _consecutiveClutches = 0;
+L488:                 _lastClutchDirY = 0;
+L489:                 _lastClutchDirX = 0;
+L490:                 _prevInputTicks = 0;
+L491:                 _spinIntervalEma = 0.100;
+L492:                 _wasFastSpin = false;
+L493:                 _fastSpinTicks = 0;
+L494:                 _fastSpinPeaked = false;
+L495:                 _decelArrestTicks = 0;
+L496:                 _peakRecentVel = 0.0;
+L497:                 ClearRecentInputAllLocked();
+L498:             }
+L499:             if (transport != null && transport.IsConnected)
+L500:             {
+L501:                 EnsurePump();
+L502:             }
+L503:             if (transport != null)
+L504:             {
+L505:                 ClearPreempt();
+L506:             }
+L507:         }
+L508: 
+L509:         public bool IsPumpAlive
+L510:         {
+L511:             get
+L512:             {
+L513:                 Thread p = _pump;
+L514:                 return !_started || (p != null && p.IsAlive);
+L515:             }
+L516:         }
+L517: 
+L518:         /// <summary>
+L519:         /// Re-arm a session that went unhealthy (sustained IOCTL failures or a
+L520:         /// pump exception) so PTP scrolling can resume WITHOUT restarting the
+L521:         /// process. Clears the health latch and the stuck active/pending state,
+L522:         /// and respawns the pump thread if it exited. Called when the Settings
+L523:         /// GUI applies a config change (e.g. the user toggles scroll mode), which
+L524:         /// is the recovery action users reach for when scrolling wedges. Safe to
+L525:         /// call when already healthy: it is then a cheap no-op on live state.
+L526:         /// </summary>
+L527:         public void Rearm()
+L528:         {
+L529:             if (_stop || _disposed) return; // disposed; never revive
+L530:             if (!_transportDetached)
+L531:             {
+L532:                 _preemptRequested = false;
+L533:             }
+L534:             lock (_gate)
+L535:             {
+L536:                 _healthy = true;
+L537:                 _consecutiveIoFail = 0;
+L538:                 // Drop any stuck gesture state so the next real wheel event
+L539:                 // starts a clean session instead of resuming a wedged one.
+L540:                 _active = false;
+L541:                 _targetX = 0.0;
+L542:                 _targetY = 0.0;
+L543:                 _directFlingActive = false;
+L544:                 _directFlingEnded = false;
+L545:                 _suppressReleaseMomentum = false;
+L546:                 _panHoldActive = false;
+L547:                 _panHoldLastActivityTicks = 0;
+L548:                 _directFlingDx = 0.0;
+L549:                 _directFlingDy = 0.0;
+L550:                 _reverseX = false;
+L551:                 _reverseY = false;
+L552:                 _clutchPending = false;
+L553:                 _clutchStartY = double.NaN;
+L554:                 _clutchStartX = double.NaN;
+L555:                 _clutchCarryVelY = 0.0;
+L556:                 _clutchCarryVelX = 0.0;
+L557:                 _clutchDecisionTicks = 0;
+L558:                 _consecutiveClutches = 0;
+L559:                 _lastClutchDirY = 0;
+L560:                 _lastClutchDirX = 0;
+L561:                 ClearRecentInputAllLocked();
+L562:             }
+L563:             // Respawn the pump if a prior exception tore it down (_started is
+L564:             // cleared by the PumpLoop catch, so EnsurePump will build a new one).
+L565:             if (!_transportDetached)
+L566:             {
+L567:                 EnsurePump();
+L568:                 SignalWakeSafe();
+L569:             }
+L570:         }
+L571: 
+L572:         /// <summary>
+L573:         /// Live-apply a config snapshot. Thread-safe. Wires Smoothness (drag law
+L574:         /// + base step duration), TrackpadSimulation (whether the release hands
+L575:         /// off to a long DragCurve glide), InertiaStrength (scales the effective
+L576:         /// drag coefficient and glide entry so 0.25x stops almost instantly and
+L577:         /// 2.5x glides long), and MomentumArrest (Off / DirectionChange /
+L578:         /// Deceleration) into the live spring + glide engine. Safe to call at any
+L579:         /// time; it never touches an in-flight contact, only the parameters the
+L580:         /// next frame reads.
+L581:         /// </summary>
+L582:         public void ApplyConfig(MmfConfig cfg)
+L583:         {
+L584:             if (cfg == null) return;
+L585:             lock (_gate)
+L586:             {
+L587:                 _smoothness = cfg.Smoothness;
+L588:                 _trackpadSimulation = cfg.TrackpadSimulation;
+L589:                 _momentumArrest = cfg.MomentumArrest;
+L590:                 _inertiaStrength = ClampInertia(cfg.InertiaStrength);
+L591: 
+L592:                 // Drag law per Smoothness preset (exact macOS DragCurve params).
+L593:                 if (_smoothness == SmoothnessPreset.Regular)
+L594:                 {
+L595:                     // LowInertia: a=23, b=1.0, vs=30.
+L596:                     _baseDragCoefficient = 23.0;
+L597:                     DragExponent = 1.0;
+L598:                     GlideStopSpeed = 30.0;
+L599:                     // Snappier than High; still critically damped.
+L600:                     _springOmega = 32.0;
+L601:                 }
+L602:                 else if (_smoothness == SmoothnessPreset.Off)
+L603:                 {
+L604:                     // No long tail: a very crisp exponential decay with a high
+L605:                     // stop speed so the fingers lift almost immediately.
+L606:                     _baseDragCoefficient = 60.0;
+L607:                     DragExponent = 1.0;
+L608:                     GlideStopSpeed = NoSimGlideStopSpeed;
+L609:                     // Crispest spring: omega*dt = 42/120 = 0.35, stable.
+L610:                     _springOmega = 42.0;
+L611:                 }
+L612:                 else
+L613:                 {
+L614:                     // High / High+trackpadSim: a=40, b=0.7, vs=30.
+L615:                     _baseDragCoefficient = 40.0;
+L616:                     DragExponent = 0.7;
+L617:                     GlideStopSpeed = 30.0;
+L618:                     // Smoothest of the three, still ~2x faster than the old 14.
+L619:                     _springOmega = 26.0;
+L620:                 }
+L621: 
+L622:                 // InertiaStrength scales the effective drag: effectiveA = baseA /
+L623:                 // strength. 0.25x -> 4x coefficient (crisp near-instant stop);
+L624:                 // 2.5x -> 0.4x coefficient (long smooth glide). Clamp to keep the
+L625:                 // DragCurve solver well-conditioned (coefficient must stay > 0).
+L626:                 double a = _baseDragCoefficient / _inertiaStrength;
+L627:                 if (a < 1.0) a = 1.0;
+L628:                 DragCoefficient = a;
+L629: 
+L630:                 // Disable the DragCurve glide tail only when Smoothness is Off
+L631:                 // or TrackpadSimulation is disabled. Both High (a=40, b=0.7)
+L632:                 // and Regular (a=23, b=1.0, LowInertia) get genuine macOS
+L633:                 // smooth glide inertia.
+L634:                 if (_smoothness == SmoothnessPreset.Off || !_trackpadSimulation)
+L635:                 {
+L636:                     GlideStopSpeed = NoSimGlideStopSpeed;
+L637:                     GlideMinEntryVel = 100000.0; // effectively disables the glide tail
+L638:                 }
+L639:                 else
+L640:                 {
+L641:                     GlideMinEntryVel = 120.0 / _inertiaStrength;
+L642:                     if (GlideMinEntryVel < 40.0) GlideMinEntryVel = 40.0;
+L643:                 }
+L644:             }
+L645:         }
+L646: 
+L647:         private static double ClampInertia(double v)
+L648:         {
+L649:             if (v < 0.25) return 0.25;
+L650:             if (v > 2.5) return 2.5;
+L651:             return v;
+L652:         }
+L653: 
+L654:         /// <summary>
+L655:         /// Reset live gesture state without tearing down the pump: drops any
+L656:         /// pending pan target, stale reversal flags, and fast-spin tracking so
+L657:         /// the next wheel event starts a clean session. Thread-safe.
+L658:         /// </summary>
+L659:         public void Reset()
+L660:         {
+L661:             lock (_gate)
+L662:             {
+L663:                 _targetX = 0.0;
+L664:                 _targetY = 0.0;
+L665:                 _directFlingActive = false;
+L666:                 _directFlingEnded = false;
+L667:                 _suppressReleaseMomentum = false;
+L668:                 _panHoldActive = false;
+L669:                 _panHoldLastActivityTicks = 0;
+L670:                 _directFlingDx = 0.0;
+L671:                 _directFlingDy = 0.0;
+L672:                 _reverseX = false;
+L673:                 _reverseY = false;
+L674:                 _clutchPending = false;
+L675:                 _clutchStartY = double.NaN;
+L676:                 _clutchStartX = double.NaN;
+L677:                 _clutchCarryVelY = 0.0;
+L678:                 _clutchCarryVelX = 0.0;
+L679:                 _clutchDecisionTicks = 0;
+L680:                 _consecutiveClutches = 0;
+L681:                 _lastClutchDirY = 0;
+L682:                 _lastClutchDirX = 0;
+L683:                 _prevInputTicks = 0;
+L684:                 _spinIntervalEma = 0.100;
+L685:                 _wasFastSpin = false;
+L686:                 _fastSpinTicks = 0;
+L687:                 _fastSpinPeaked = false;
+L688:                 _decelArrestTicks = 0;
+L689:                 _peakRecentVel = 0.0;
+L690:                 ClearRecentInputAllLocked();
+L691:             }
+L692:         }
+L693: 
+L694:         public void SetForegroundAppName(string appName)
+L695:         {
+L696:             _lastForegroundApp = appName ?? "";
+L697:         }
+L698: 
+L699:         /// <summary>
+L700:         /// Sample the LIVE deceleration (HybridCurve / DragCurve) for the given
+
+========================================================================
+PtpScrollSession.cs [L1010-1060] Begin/EndPanHold
+========================================================================
+L1010:             EnsurePump();
+L1011:             SignalWakeSafe();
+L1012:         }
+L1013: 
+L1014:         /// <summary>
+L1015:         /// Marks the start of a SmoothPanScroll held-pan drag. While held (with a
+L1016:         /// 5 s idle failsafe), contacts stay planted instead of auto-lifting after
+L1017:         /// IdleLiftMs (190 ms), trackpadBallistic is suppressed, and wheel-scroll
+L1018:         /// breakaway priming (420 units) is skipped so gentle drags stay 1:1.
+L1019:         /// </summary>
+L1020:         public void BeginPanHold()
+L1021:         {
+L1022:             if (_disposed) return;
+L1023:             long now;
+L1024:             QueryPerformanceCounter(out now);
+L1025:             lock (_gate)
+L1026:             {
+L1027:                 _panHoldActive = true;
+L1028:                 _panHoldLastActivityTicks = now;
+L1029:             }
+L1030:         }
+L1031: 
+L1032:         /// <summary>
+L1033:         /// Marks the end of a SmoothPanScroll held-pan drag so normal settle/lift
+L1034:         /// resumes (call BeginDirectFling() for DragCurve inertia or
+L1035:         /// SettleWithoutMomentum() for a zero-coast stop).
+L1036:         /// </summary>
+L1037:         public void EndPanHold()
+L1038:         {
+L1039:             if (_disposed) return;
+L1040:             lock (_gate)
+L1041:             {
+L1042:                 _panHoldActive = false;
+L1043:                 _panHoldLastActivityTicks = 0;
+L1044:             }
+L1045:             SignalWakeSafe();
+L1046:         }
+L1047: 
+L1048:         /// <summary>
+L1049:         /// Switches the currently held 2-finger pan contacts into direct-fling mode
+L1050:         /// for SmoothPanScroll release inertia (exact macOS DragCurve without double
+L1051:         /// spring filtering or a second RunGlide / ballistic release).
+L1052:         /// </summary>
+L1053:         public void BeginDirectFling()
+L1054:         {
+L1055:             if (_disposed) return;
+L1056:             long now;
+L1057:             QueryPerformanceCounter(out now);
+L1058:             lock (_gate)
+L1059:             {
+L1060:                 _panHoldActive = false;
+
+========================================================================
+PtpScrollSession.cs [L1155-1260] StopInertia/StopNow + inertia
+========================================================================
+L1155:             SignalWakeSafe();
+L1156:         }
+L1157: 
+L1158:         /// <summary>
+L1159:         /// Stops any active or pending scroll/direct-fling immediately with zero
+L1160:         /// coast. Non-blocking and safe to call from WH_MOUSE_LL / any thread.
+L1161:         /// If contacts are already lifted while OS inertia is coasting, offloads
+L1162:         /// ptp.StopInertia() onto the ThreadPool so the hook thread never blocks
+L1163:         /// on SessionLock or HID catch-tap sleeps.
+L1164:         /// </summary>
+L1165:         public void StopNow()
+L1166:         {
+L1167:             if (_disposed) return;
+L1168:             bool wasActive;
+L1169:             lock (_gate)
+L1170:             {
+L1171:                 wasActive = _active;
+L1172:                 _panHoldActive = false;
+L1173:                 _panHoldLastActivityTicks = 0;
+L1174:                 _targetX = 0.0;
+L1175:                 _targetY = 0.0;
+L1176:                 _directFlingActive = false;
+L1177:                 _directFlingEnded = false;
+L1178:                 _directFlingDx = 0.0;
+L1179:                 _directFlingDy = 0.0;
+L1180:                 _suppressReleaseMomentum = true;
+L1181:             }
+L1182:             SignalWakeSafe();
+L1183:             if (!wasActive)
+L1184:             {
+L1185:                 IPtpTransport ptp = _ptp;
+L1186:                 if (ptp != null && ptp.IsConnected
+L1187:                     && Interlocked.CompareExchange(ref _stopInertiaQueued, 1, 0) == 0)
+L1188:                 {
+L1189:                     bool queued = false;
+L1190:                     try
+L1191:                     {
+L1192:                         queued = ThreadPool.QueueUserWorkItem(delegate
+L1193:                         {
+L1194:                             try
+L1195:                             {
+L1196:                                 IPtpTransport p = _ptp;
+L1197:                                 if (_disposed || p == null || !ReferenceEquals(p, ptp) || !p.IsConnected)
+L1198:                                 {
+L1199:                                     return;
+L1200:                                 }
+L1201:                                 object sessionLock = p.SessionLock;
+L1202:                                 if (sessionLock == null) return;
+L1203:                                 bool taken = false;
+L1204:                                 try
+L1205:                                 {
+L1206:                                     Monitor.TryEnter(sessionLock, 50, ref taken);
+L1207:                                     if (!taken) return;
+L1208:                                     bool canStop;
+L1209:                                     lock (_gate)
+L1210:                                     {
+L1211:                                         canStop = !_disposed && !_active && !_preemptRequested
+L1212:                                             && ReferenceEquals(_ptp, p);
+L1213:                                     }
+L1214:                                     if (canStop && p.IsConnected)
+L1215:                                     {
+L1216:                                         p.StopInertia();
+L1217:                                     }
+L1218:                                 }
+L1219:                                 finally
+L1220:                                 {
+L1221:                                     if (taken)
+L1222:                                     {
+L1223:                                         Monitor.Exit(sessionLock);
+L1224:                                     }
+L1225:                                 }
+L1226:                             }
+L1227:                             catch
+L1228:                             {
+L1229:                             }
+L1230:                             finally
+L1231:                             {
+L1232:                                 Interlocked.Exchange(ref _stopInertiaQueued, 0);
+L1233:                             }
+L1234:                         });
+L1235:                     }
+L1236:                     catch
+L1237:                     {
+L1238:                         queued = false;
+L1239:                     }
+L1240:                     if (!queued)
+L1241:                     {
+L1242:                         Interlocked.Exchange(ref _stopInertiaQueued, 0);
+L1243:                     }
+L1244:                 }
+L1245:             }
+L1246:         }
+L1247: 
+L1248:         /// <summary>
+L1249:         /// Non-blocking preemption request (safe on WH_MOUSE_LL): tells an active
+L1250:         /// scroll or glide to lift cleanly immediately and prevents new scroll
+L1251:         /// sessions from starting while a 4-finger or pinch gesture owns the pad (P0-2).
+L1252:         /// </summary>
+L1253:         public void RequestPreempt()
+L1254:         {
+L1255:             if (_disposed) return;
+L1256:             _preemptRequested = true;
+L1257:             lock (_gate)
+L1258:             {
+L1259:                 _panHoldActive = false;
+L1260:                 _panHoldLastActivityTicks = 0;
+
+========================================================================
+PtpScrollSession.cs [L1725-1775] dwell
+========================================================================
+L1725:             bool simFlag;
+L1726:             double inertiaVal;
+L1727:             bool wasClutch;
+L1728:             bool breakawayPrimed = false;
+L1729:             double breakawayBoostUnits = 0.0;
+L1730:             double startY, startX;
+L1731:             double initCarryVelY = 0.0, initCarryVelX = 0.0;
+L1732:             int clutchDwellFrames = 0;
+L1733:             double strokeVelCap = MaxVel;
+L1734:             lock (_gate)
+L1735:             {
+L1736:                 // Preserve any input that already queued this session (do NOT
+L1737:                 // zero _rawEventCount/_inUnitsTotal accumulated before touchdown!).
+L1738:                 startInUnits = _inUnitsTotal;
+L1739:                 _droppedUnits = 0.0;
+L1740:                 _outFrames = 0;
+L1741:                 _outUnitsTotal = 0.0;
+L1742:                 _ioctlFailSession = 0;
+L1743:                 _maxIoctlMs = 0.0;
+L1744:                 smoothName = _smoothness.ToString();
+L1745:                 arrestName = _momentumArrest.ToString();
+L1746:                 simFlag = _trackpadSimulation;
+L1747:                 inertiaVal = _inertiaStrength;
+L1748: 
+L1749:                 wasClutch = _clutchPending;
+L1750:                 _clutchPending = false;
+L1751:                 if (wasClutch)
+L1752:                 {
+L1753:                     startY = !double.IsNaN(_clutchStartY) ? _clutchStartY : CenterY;
+L1754:                     startX = !double.IsNaN(_clutchStartX) ? _clutchStartX : CenterX;
+L1755:                     double carryCap = GetTaperedClutchCarryVel(_consecutiveClutches);
+L1756:                     // Belt-and-suspenders Solution B: honor the tapered carry speed
+L1757:                     // across the ENTIRE post-clutch stroke (not just the first 4 ramp
+L1758:                     // frames) so even extreme >7 s continuous spins stay smooth.
+L1759:                     strokeVelCap = carryCap;
+L1760:                     if (_consecutiveClutches >= 3) clutchDwellFrames = ConsecutiveClutchDwellFrames3;
+L1761:                     else if (_consecutiveClutches >= 2) clutchDwellFrames = ConsecutiveClutchDwellFrames2;
+L1762:                     if (!_reverseY && _clutchCarryVelY != 0.0 && Math.Sign(_targetY) == Math.Sign(_clutchCarryVelY))
+L1763:                     {
+L1764:                         double maxCarryY = Math.Min(_springOmega * Math.Abs(_targetY), carryCap);
+L1765:                         double cy = _clutchCarryVelY;
+L1766:                         if (cy > maxCarryY) cy = maxCarryY;
+L1767:                         else if (cy < -maxCarryY) cy = -maxCarryY;
+L1768:                         initCarryVelY = ClampVel(cy);
+L1769:                     }
+L1770:                     if (!_reverseX && _clutchCarryVelX != 0.0 && Math.Sign(_targetX) == Math.Sign(_clutchCarryVelX))
+L1771:                     {
+L1772:                         double maxCarryX = Math.Min(_springOmega * Math.Abs(_targetX), carryCap);
+L1773:                         double cx = _clutchCarryVelX;
+L1774:                         if (cx > maxCarryX) cx = maxCarryX;
+L1775:                         else if (cx < -maxCarryX) cx = -maxCarryX;
+
+========================================================================
+PtpScrollSession.cs [L2140-2205] brake
+========================================================================
+L2140:                     }
+L2141:                 }
+L2142:                 double idleSec = (nowTick - lastInTicks) / ticksPerSec;
+L2143:                 double idleMs = idleSec * 1000.0;
+L2144:                 bool hardStopReady = !panHoldActiveNow && (arrest == MomentumArrestMode.Deceleration && decelArrestedSnap && idleMs >= HardStopIdleMs);
+L2145:                 bool preBraking = !panHoldActiveNow && (arrest == MomentumArrestMode.Deceleration && decelArrestedSnap && !hardStopReady && idleMs >= PreBrakeIdleMs);
+L2146:                 bool hiResFlickReady = inEventsSnap >= HiResFlickMinEvents
+L2147:                     && peakRecentVelSnap >= HiResFlickMinPeakVel
+L2148:                     && (Math.Abs(vel) >= HiResFlickMinCurrentVel || Math.Abs(velX) >= HiResFlickMinCurrentVel)
+L2149:                     && idleMs >= HiResFlickLiftMs;
+L2150:                 bool fastFlickLiftReady = !panHoldActiveNow && simSnap && smoothSnap == SmoothnessPreset.High
+L2151:                     && !decelArrestedSnap && decelTicksSnap == 0
+L2152:                     && ((wasFastSpinSnap && idleMs >= FastFlickLiftMs) || hiResFlickReady);
+L2153:                 bool recent = panHoldActiveNow || ((idleMs < IdleLiftMs) && !hardStopReady && !fastFlickLiftReady && !(suppressMomSnap && idleMs >= 35.0));
+L2154: 
+L2155:                 // Clamp active target inside [ActiveMin..ActiveMax], reserving
+L2156:                 // EdgeHeadroom (250 units = 2.5 mm) for a clean non-zero exit
+L2157:                 // step inside [PadMin..PadMax] on lift. While input is actively
+L2158:                 // streaming continuously toward an edge, let the spring chase
+L2159:                 // the UNCLAMPED target inside ClutchTargetUnclampBand so it
+L2160:                 // cruises through ClutchTriggerMargin at full speed instead of
+L2161:                 // exponentially braking to 0 before clutching.
+L2162:                 double clampedTarget = target;
+L2163:                 if (clampedTarget < ActiveMinY) clampedTarget = ActiveMinY;
+L2164:                 else if (clampedTarget > ActiveMaxY) clampedTarget = ActiveMaxY;
+L2165:                 double clampedTargetX = targetX;
+L2166:                 if (clampedTargetX < ActiveMinX) clampedTargetX = ActiveMinX;
+L2167:                 else if (clampedTargetX > ActiveMaxX) clampedTargetX = ActiveMaxX;
+L2168: 
+L2169:                 bool keepCruiseY = recent && ((target < ActiveMinY && pos < ActiveMinY + ClutchTargetUnclampBand)
+L2170:                                            || (target > ActiveMaxY && pos > ActiveMaxY - ClutchTargetUnclampBand));
+L2171:                 bool keepCruiseX = recent && ((targetX < ActiveMinX && posX < ActiveMinX + ClutchTargetUnclampBand)
+L2172:                                            || (targetX > ActiveMaxX && posX > ActiveMaxX - ClutchTargetUnclampBand));
+L2173:                 double springTargetY = keepCruiseY ? target : clampedTarget;
+L2174:                 double springTargetX = keepCruiseX ? targetX : clampedTargetX;
+L2175: 
+L2176:                 // P1-2 fix: only treat the fingers as atEdge when actual finger
+L2177:                 // position has reached [ActiveMin..ActiveMax], never mid-pad just
+L2178:                 // because !recent flipped while clampedTarget sat near the edge.
+L2179:                 bool atEdgeY = pos <= ActiveMinY + 1 || pos >= ActiveMaxY - 1;
+L2180:                 bool atEdgeX = posX <= ActiveMinX + 1 || posX >= ActiveMaxX - 1;
+L2181:                 bool atEdge = (moveY && atEdgeY) || (moveX && atEdgeX);
+L2182: 
+L2183:                 // Substep semi-implicit Euler whenever dt > 8.5 ms so
+L2184:                 // omega * subDt stays < 0.35 even for Off (omega=42). Clamp
+L2185:                 // position inside [ActiveMin..ActiveMax] and zero outward vel
+L2186:                 // on every substep to eliminate overshoot and velReversals.
+L2187:                 double frameStartPos = pos;
+L2188:                 double frameStartPosX = posX;
+L2189:                 int substeps = 1;
+L2190:                 if (dt > 0.0085)
+L2191:                 {
+L2192:                     substeps = (int)Math.Ceiling(dt / 0.0065);
+L2193:                     if (substeps > 4) substeps = 4;
+L2194:                 }
+L2195:                 double subDt = dt / substeps;
+L2196:                 double maxSubAccel = MaxAccelPerFrame / (double)substeps;
+L2197:                 double preBrakeDecay = preBraking ? Math.Exp(-PreBrakeDecayPerSec * subDt) : 1.0;
+L2198:                 for (int s = 0; s < substeps; s++)
+L2199:                 {
+L2200:                     if (preBraking)
+L2201:                     {
+L2202:                         vel *= preBrakeDecay;
+L2203:                         if (Math.Abs(vel) < SettleVel) vel = 0.0;
+L2204:                         pos += vel * subDt;
+L2205:                         if (pos < ActiveMinY) { pos = ActiveMinY; if (vel < 0.0) vel = 0.0; }
+
+========================================================================
+MmfConfig.cs [L20-80] scroll/momentum/ptp defaults
+========================================================================
+L20:     public enum SmoothnessPreset { Off = 0, Regular = 1, High = 2 }
+L21: 
+L22:     // Speed preset -> macOS acceleration curve. System = Apple passthrough.
+L23:     public enum SpeedPreset { System = 0, Low = 1, Medium = 2, High = 3 }
+L24: 
+L25:     // Momentum arrest -> how an in-flight glide/spring is stopped.
+L26:     //   Off             = let inertia finish naturally
+L27:     //   DirectionChange = kill momentum on an opposite-sign tick
+L28:     //   Deceleration    = also brake when a fast spin stops abruptly
+L29:     public enum MomentumArrestMode { Off = 0, DirectionChange = 1, Deceleration = 2 }
+L30: 
+L31:     public enum RemapAction
+L32:     {
+L33:         None = 0,
+L34:         DefaultPassThrough = 1,
+L35:         SmoothPanScroll = 2,      // Button+Drag -> 2-finger pan/scroll
+L36:         PinchZoom = 3,            // Button+Drag or Button+Scroll -> Zoom
+L37:         HorizontalScroll = 4,     // Button+Scroll -> horizontal scroll
+L38:         TaskView = 5,             // Win+Tab / 3-finger swipe up
+L39:         ShowDesktop = 6,          // Win+D
+L40:         DesktopLeft = 7,          // Win+Ctrl+Left
+L41:         DesktopRight = 8,         // Win+Ctrl+Right
+L42:         BrowserBack = 9,          // Alt+Left
+L43:         BrowserForward = 10,      // Alt+Right
+L44:         TabPrev = 11,             // Ctrl+Shift+Tab
+L45:         TabNext = 12,             // Ctrl+Tab
+L46:         Volume = 13,              // Button+Scroll -> Volume up/down
+L47:         SnapLeft = 14,            // Win+Left
+L48:         SnapRight = 15,           // Win+Right
+L49:         PlayPause = 16,           // Media Play/Pause
+L50:         Copy = 17,                // Ctrl+C
+L51:         Paste = 18,               // Ctrl+V
+L52:         MissionControl = 19,      // Click toggles / Hold+Drag drives 1:1 Mission Control Expose
+L53:         AppExpose = 20,           // Click toggles / Hold+Drag drives 1:1 App Expose
+L54:         FourWayGestures = 21,     // Hold+Drag: Up=Mission Control, Down=App Expose, Left/Right=Virtual Desktops
+L55:         VirtualDesktopSwipe = 22, // Hold+Drag/Scroll: 1:1 native 4-finger Virtual Desktop swipe
+L56:         SmartZoom = 23,           // Click toggles 1.0x<->2.0x / Hold+Scroll zooms 1.0x..4.0x
+L57:         Brightness = 24,          // Hold+Scroll or Hold+Drag -> continuous DDC/CI + WMI brightness
+L58:         WindowMove = 25,          // Hold+Drag -> smoothly move top-level window under cursor
+L59:         WindowResize = 26,        // Hold+Scroll -> resize top-level non-maximized window under cursor
+L60:         AppSwitcher = 27,         // Hold+Scroll -> hold Alt, scrub Alt+Tab, release Alt on button up
+L61:         ArrowKeys = 28,           // Hold+Scroll -> send Left/Right arrow keys
+L62:         StopScroll = 29,          // Click -> immediately stop active scroll momentum / pending pan
+L63: 
+L64:         // --- Extended macOS fork parity actions (30..59) ---
+L65:         // Drag combos & directions
+L66:         VolumeBrightness = 30,    // Hold+Drag: Vertical=Volume, Horizontal=Brightness (axis-locked)
+L67:         BrightnessVolume = 31,    // Hold+Drag: Vertical=Brightness, Horizontal=Volume (axis-locked)
+L68:         VolumeHorizontal = 32,    // Hold+Drag: Horizontal=Volume
+L69:         BrightnessHorizontal = 33,// Hold+Drag: Horizontal=Brightness
+L70:         RotateZoom = 34,          // Hold+Drag: Horizontal=Rotate (Shift 90-deg snap), Vertical=Zoom
+L71:         NotificationCenter = 35,  // Click or edge drag -> Notification Center / Quick Settings (Win+N / Win+A)
+L72:         MiddleButtonDrag = 36,    // Hold+Drag -> synthetic Middle-Button drag (CAD/3D/browsers)
+L73: 
+L74:         // Scroll chords
+L75:         Rotate = 37,              // Button+Scroll -> continuous 2-finger rotation gesture
+L76:         ArrowKeysVertical = 38,   // Button+Scroll -> Up / Down arrow keys
+L77:         AudioDeviceSwitch = 39,   // Button+Scroll or Click -> cycle active default audio playback devices
+L78:         WindowCycle = 40,         // Button+Scroll or Click -> cycle windows of foreground app
+L79:         SwiftScroll = 41,         // Button+Scroll -> quick / swift scroll speed boost
+L80:         PreciseScrollChord = 42,  // Button+Scroll -> fine / precise scroll speed
+
+========================================================================
+MmfConfig.cs [L450-515] momentum/ptp parsing
+========================================================================
+L450:         public string PtpBackend;                // "auto", "synthetic", "usbip", "vhf", "wheel"
+L451:         public bool InvertScroll;
+L452:         public double SpeedScale;            // 0.25..4.0 (default 1.0)
+L453:         public double FastScrollBoost;       // 1.0..4.0 (default 1.0 multiplier on speedup curve)
+L454:         public double InertiaStrength;       // 0.25..2.5 (default 1.0)
+L455:         public bool ShiftWheelHorizontal;    // default true
+L456:         public bool StartWithWindows;        // default false
+L457: 
+L458:         // --- Mac Mouse Fix scroll physics presets (wired into the engine) ---
+L459:         public SmoothnessPreset Smoothness;      // default High
+L460:         public SpeedPreset Speed;                // default Medium
+L461:         public bool PreciseScroll;               // default true (the toggle, not the Alt mod)
+L462:         public bool TrackpadSimulation;          // default true (controls glide/bounce on Regular & High)
+L463:         public MomentumArrestMode MomentumArrest;// default DirectionChange
+L464:         public bool FastScrollEnabled;           // default true (gates the speedup curve)
+L465:         public bool CtrlWheelZoom;               // default true
+L466:         public bool AltWheelPrecise;             // default true
+L467:         public bool DarkMode;                    // default true
+L468:         public bool InvertDrag;                  // default false (Natural Drag Direction)
+L469:         public bool DisablePointerAccel;         // default false (Raw Linear Pointer)
+L470: 
+L471:         // --- Extended macOS fork parity global settings ---
+L472:         public bool EnableScroll;                // default true (separate Scroll kill switch)
+L473:         public bool EnableButtons;               // default true (separate Buttons kill switch)
+L474:         public bool LockPointerDuringDrag;       // default true (Pointer Freeze during drag modes)
+L475:         public bool SwiftScrollEnabled;          // default true (visible Swift Scroll modifier toggle)
+L476:         public int ModHorizontalMask;            // default KeyModShift (1)
+L477:         public int ModZoomMask;                  // default KeyModCtrl (2)
+L478:         public int ModPreciseMask;               // default KeyModAlt (4)
+L479:         public int ModSwiftMask;                 // default KeyModCtrl | KeyModShift (3)
+L480:         public bool RightClickDragEnabled;       // default false (opt-in Button 2 right-click drag)
+L481:         public int ClickHoldMs;                  // default 250, clamped 150..800
+L482:         public int DoubleClickWindowMs;          // default 280, clamped 150..500
+L483:         public bool ModTapEnabled;               // default false (QMK-style ModTap primary button layer)
+L484:         public int ModTapButtonId;               // default ButtonThumb (8)
+L485:         public int ModTapThresholdMs;            // default 180, clamped 80..500
+L486:         public RemapAction ModTapLeftClickAction;  // default None
+L487:         public RemapAction ModTapRightClickAction; // default None
+L488:         public string ActiveProfileName;         // default "Default"
+L489: 
+L490:         // --- Software Updates & Telemetry settings ---
+L491:         public string UpdateChannel;             // "stable" or "beta" (default "stable")
+L492:         public bool AutoCheckUpdates;            // default true
+L493:         public string CustomAppcastUrl;          // default ""
+L494:         public bool TelemetryEnabled;            // default true
+L495:         public string TelemetryEndpointUrl;      // default ""
+L496: 
+L497:         // Persisted original Windows SPI_GETMOUSE values captured before MMF
+L498:         // first disables pointer acceleration, so turning DisablePointerAccel
+L499:         // back off after a restart restores the user's real settings (P0-12).
+L500:         public bool HasOrigMouseParams;
+L501:         public int OrigMouseThresh1;
+L502:         public int OrigMouseThresh2;
+L503:         public int OrigMouseSpeed;
+L504: 
+L505:         // Per-app rules (default includes winrust / common non-PTP explorer replacements -> SmoothWheel)
+L506:         public List<PerAppRule> AppRules;
+L507: 
+L508:         // Button remaps (Right opt-in, Middle, Back, Forward, and extra CID-based buttons)
+L509:         public List<ButtonRemap> Buttons;
+L510: 
+L511:         // Standard button IDs (match Win32 XBUTTON semantics for extra buttons).
+L512:         public const int ButtonRight = 2;
+L513:         public const int ButtonMiddle = 3;
+L514:         public const int ButtonBack = 4;
+L515:         public const int ButtonForward = 5;
+
+========================================================================
+MmfSettingsApp.html [L960-1000] momentum/deceleration labels
+========================================================================
+L960:           </div>
+L961:           <div class="row">
+L962:             <div class="label"><div class="t">Fast-Scroll Boost</div><div class="d">Speeds up when you scroll quickly</div></div>
+L963:             <div style="display:flex;align-items:center;gap:14px;">
+L964:               <div class="slider-wrap" style="min-width:170px;"><input type="range" class="slider" id="slFastBoost" min="1" max="4" step="0.05"><span class="slider-val" id="valFastBoost">2.00×</span></div>
+L965:               <label class="toggle sm"><input type="checkbox" id="togFast"><span class="track"></span><span class="knob"></span></label>
+L966:             </div>
+L967:           </div>
+L968:           <div class="row">
+L969:             <div class="label"><div class="t">Momentum Glide</div><div class="d">How long scrolling keeps drifting</div></div>
+L970:             <div class="slider-wrap"><input type="range" class="slider" id="slInertia" min="0.25" max="2.5" step="0.05"><span class="slider-val" id="valInertia">1.00×</span></div>
+L971:           </div>
+L972:           <div class="row">
+L973:             <div class="label"><div class="t">Stop Momentum</div><div class="d">When drifting should halt</div></div>
+L974:             <div class="seg" id="segArrest">
+L975:               <button data-v="Off">Off</button><button data-v="DirectionChange">On Reverse</button><button data-v="Deceleration">Hard Stop</button>
+L976:             </div>
+L977:           </div>
+L978:           <div class="curve-grid">
+L979:             <div class="curve-box"><div class="ctitle">Acceleration</div><svg id="curveAccel" viewBox="0 0 200 110" preserveAspectRatio="none"></svg></div>
+L980:             <div class="curve-box"><div class="ctitle">Momentum Glide</div><svg id="curveDecay" viewBox="0 0 200 110" preserveAspectRatio="none"></svg></div>
+L981:           </div>
+L982:           <div class="label" style="margin-bottom:6px;"><div class="t" style="font-size:12px;">Scroll Test Area</div></div>
+L983:           <div class="test-area"><div class="test-grid" id="testGrid"></div></div>
+L984:         </div>
+L985:       </div>
+L986:     </div>
+L987: 
+L988:     <!-- BUTTONS -->
+L989:     <div class="panel" id="panel-buttons">
+L990:       <div class="card">
+L991:         <div class="hero">
+L992:           <div class="mouse-diagram">
+L993:             <svg viewBox="0 0 120 196">
+L994:               <path class="mouse-outline" d="M60 6 C30 6 18 30 18 70 L18 130 C18 162 36 174 60 174 C84 174 102 162 102 130 L102 70 C102 30 90 6 60 6 Z"/>
+L995:               <!-- Subtle, NON-interactive left/right-click shell split (no data-zone, no hover glow). -->
+L996:               <path class="mouse-shell-btn" d="M60 6 C30 6 18 30 18 70 L58 70 L58 7 C58.7 6.3 59.3 6 60 6 Z"/>
+L997:               <path class="mouse-shell-btn" d="M60 6 C90 6 102 30 102 70 L62 70 L62 7 C61.3 6.3 60.7 6 60 6 Z"/>
+L998:               <line class="mouse-shell-seam" x1="60" y1="7" x2="60" y2="70"/>
+L999:               <!-- Scroll wheel (Middle Click). -->
+L1000:               <rect class="mz" data-zone="3" x="52" y="20" width="16" height="44" rx="8"><title>Middle Click</title></rect>
+
+========================================================================
+MmfSettingsApp.html [L1405-1420 & 1682-1696] MomentumArrest bindings
+========================================================================
+L1405:   </div>
+L1406: </div>
+L1407: <script>
+L1408: (function(){
+L1409:   'use strict';
+L1410:   var state = {
+L1411:     config: {
+L1412:       enabled: true, startWithWindows: false, darkMode: true,
+L1413:       defaultScrollMode: 'Ptp', ptpBackend: 'auto', smoothness: 'Regular', speed: 'System',
+L1414:       preciseScroll: false, trackpadSimulation: false, momentumArrest: 'Off',
+L1415:       fastScrollEnabled: false, speedScale: 1.0, fastScrollBoost: 2.0,
+L1416:       inertiaStrength: 1.0, invertScroll: false, invertDrag: false,
+L1417:       disablePointerAccel: false, shiftWheelHorizontal: true,
+L1418:       ctrlWheelZoom: true, altWheelPrecise: false,
+L1419:       enableScroll: true, enableButtons: true, lockPointerDuringDrag: true,
+L1420:       swiftScrollEnabled: true, modHorizontalMask: 1, modZoomMask: 2,
+L1682:     if ($('selModPrecise')) $('selModPrecise').value = String(c.modPreciseMask != null ? c.modPreciseMask : 4);
+L1683:     if ($('selModSwift')) $('selModSwift').value = String(c.modSwiftMask != null ? c.modSwiftMask : 3);
+L1684:     $('slSpeedScale').value = c.speedScale; $('valSpeedScale').textContent = Number(c.speedScale).toFixed(2)+'×';
+L1685:     $('slFastBoost').value = c.fastScrollBoost; $('valFastBoost').textContent = Number(c.fastScrollBoost).toFixed(2)+'×';
+L1686:     $('togFast').checked = !!c.fastScrollEnabled;
+L1687:     $('slInertia').value = c.inertiaStrength; $('valInertia').textContent = Number(c.inertiaStrength).toFixed(2)+'×';
+L1688:     setSeg($('segArrest'), c.momentumArrest);
+L1689:     if ($('togEnableButtons')) $('togEnableButtons').checked = (c.enableButtons !== false);
+L1690:     if ($('togRightClickDrag')) $('togRightClickDrag').checked = !!c.rightClickDragEnabled;
+L1691:     var holdMs = c.clickHoldMs != null ? Number(c.clickHoldMs) : 250;
+L1692:     if ($('slClickHoldMs')) { $('slClickHoldMs').value = holdMs; $('valClickHoldMs').textContent = holdMs + ' ms'; }
+L1693:     if ($('togModTap')) $('togModTap').checked = !!c.modTapEnabled;
+L1694:     if ($('modTapGrid')) $('modTapGrid').classList.toggle('disabled', !c.modTapEnabled);
+L1695:     if ($('selModTapBtn')) $('selModTapBtn').value = String(c.modTapButtonId != null ? c.modTapButtonId : 8);
+L1696:     var mtMs = c.modTapThresholdMs != null ? Number(c.modTapThresholdMs) : 180;
+
+========================================================================
+QaSuite2Scroll.cs S6 [L272-325]
+========================================================================
+L272:                 return string.Format(CultureInfo.InvariantCulture, "TrackpadSim Off=({0:0.#}px, {1}f) vs On=({2:0.#}px, {3}f)",
+L273:                     dOff, mOff.TotalOutFrames, dOn, mOn.TotalOutFrames);
+L274:             });
+L275: 
+L276:             // S6: Momentum Arrest (Off vs DirectionChange vs Deceleration)
+L277:             report.RunTest("Suite2", "S6", "Momentum Arrest: Off vs DirectionChange vs Deceleration", delegate(QaTestResult r)
+L278:             {
+L279:                 // (a) DirectionChange arrest on fast burst + reverse +120
+L280:                 QaScenarioConfig cfgDir = QaScenarioConfig.CreateBaseline();
+L281:                 cfgDir.Smoothness = 2;
+L282:                 cfgDir.TrackpadSimulation = true;
+L283:                 cfgDir.MomentumArrest = 1; // DirectionChange
+L284:                 ApplyAndFocus(cfgDir, bridge, target, mouse, "webview", 1000, 2000);
+L285:                 long offDir = ScrollLogReader.MarkOffset();
+L286:                 mouse.WheelStream(-120, 8, 20);
+L287:                 Thread.Sleep(35);
+L288:                 mouse.WheelTick(120);
+L289:                 double yDirEnd = target.GetState().ScrollTop;
+L290:                 Thread.Sleep(700);
+L291:                 double yDirFinal = target.GetState().ScrollTop;
+L292:                 ScrollLogMetrics mDir = ScrollLogReader.ReadSince(offDir);
+L293:                 AssertInvariants("S6-DirChange", mDir, false);
+L294:                 double glideDir = yDirFinal - yDirEnd;
+L295: 
+L296:                 // (b) Abrupt stop glide comparison: Off vs Deceleration
+L297:                 QaScenarioConfig cfgOff = QaScenarioConfig.CreateBaseline();
+L298:                 cfgOff.Smoothness = 2;
+L299:                 cfgOff.TrackpadSimulation = true;
+L300:                 cfgOff.InertiaStrength = 1.6;
+L301:                 cfgOff.MomentumArrest = 0; // Off
+L302:                 ApplyAndFocus(cfgOff, bridge, target, mouse, "webview", 1000, 1000);
+L303:                 long offCoast = ScrollLogReader.MarkOffset();
+L304:                 mouse.WheelStream(-120, 12, 15);
+L305:                 double yOffEnd = target.GetState().ScrollTop;
+L306:                 Thread.Sleep(900);
+L307:                 double yOffFinal = target.GetState().ScrollTop;
+L308:                 ScrollLogMetrics mCoast = ScrollLogReader.ReadSince(offCoast);
+L309:                 AssertInvariants("S6-Off", mCoast, true);
+L310:                 double glideOff = yOffFinal - yOffEnd;
+L311: 
+L312:                 QaScenarioConfig cfgDec = QaScenarioConfig.CreateBaseline();
+L313:                 cfgDec.Smoothness = 2;
+L314:                 cfgDec.TrackpadSimulation = true;
+L315:                 cfgDec.InertiaStrength = 1.6;
+L316:                 cfgDec.MomentumArrest = 2; // Deceleration
+L317:                 ApplyAndFocus(cfgDec, bridge, target, mouse, "webview", 1000, 1000);
+L318:                 long offDec = ScrollLogReader.MarkOffset();
+L319:                 mouse.WheelStream(-120, 12, 15);
+L320:                 double yDecEnd = target.GetState().ScrollTop;
+L321:                 Thread.Sleep(900);
+L322:                 double yDecFinal = target.GetState().ScrollTop;
+L323:                 ScrollLogMetrics mDec = ScrollLogReader.ReadSince(offDec);
+L324:                 AssertInvariants("S6-Decel", mDec, true);
+L325:                 double glideDec = yDecFinal - yDecEnd;
+
+========================================================================
+QaSuite4RealWorld.cs P2 SpinM720Flywheel [L610-658]
+========================================================================
+L610: 
+L611:             // ================================================================
+L612:             // P2: M720FingerCatchStop (80 notches/s caught to 0 over 35ms)
+L613:             // ================================================================
+L614:             report.RunTest("Suite4", "P2", "Parametric M720 Finger-Catch Stop: MomentumArrest Off vs Deceleration", delegate(QaTestResult r)
+L615:             {
+L616:                 // Run A: MomentumArrest = Off
+L617:                 QaScenarioConfig cfgOff = QaScenarioConfig.CreateBaseline();
+L618:                 cfgOff.Smoothness = 2;
+L619:                 cfgOff.Speed = 2;
+L620:                 cfgOff.SpeedScale = 1.0;
+L621:                 cfgOff.TrackpadSimulation = true;
+L622:                 cfgOff.InertiaStrength = 1.6;
+L623:                 cfgOff.MomentumArrest = 0; // Off
+L624:                 ApplyAndFocus(cfgOff, bridge, target, mouse, "webview", 1000, 1000);
+L625: 
+L626:                 long off0 = ScrollLogReader.MarkOffset();
+L627:                 mouse.SpinM720Flywheel(-1, 80.0, 0.85, 5.5, 8, 11.25, 1.5, 1200, false, 260, 35, 7202);
+L628:                 double yEndOff = target.GetState().ScrollTop;
+L629:                 Thread.Sleep(950);
+L630:                 double yFinalOff = target.GetState().ScrollTop;
+L631:                 ScrollLogMetrics mOff = ScrollLogReader.ReadSince(off0);
+L632:                 AssertInvariants("P2-Off", mOff, true);
+L633:                 double glideOff = yFinalOff - yEndOff;
+L634: 
+L635:                 // Run B: MomentumArrest = Deceleration
+L636:                 QaScenarioConfig cfgDec = QaScenarioConfig.CreateBaseline();
+L637:                 cfgDec.Smoothness = 2;
+L638:                 cfgDec.Speed = 2;
+L639:                 cfgDec.SpeedScale = 1.0;
+L640:                 cfgDec.TrackpadSimulation = true;
+L641:                 cfgDec.InertiaStrength = 1.6;
+L642:                 cfgDec.MomentumArrest = 2; // Deceleration
+L643:                 ApplyAndFocus(cfgDec, bridge, target, mouse, "webview", 1000, 1000);
+L644: 
+L645:                 long off1 = ScrollLogReader.MarkOffset();
+L646:                 mouse.SpinM720Flywheel(-1, 80.0, 0.85, 5.5, 8, 11.25, 1.5, 1200, false, 260, 35, 7202);
+L647:                 double yEndDec = target.GetState().ScrollTop;
+L648:                 Thread.Sleep(950);
+L649:                 double yFinalDec = target.GetState().ScrollTop;
+L650:                 ScrollLogMetrics mDec = ScrollLogReader.ReadSince(off1);
+L651:                 AssertInvariants("P2-Decel", mDec, true);
+L652:                 double glideDec = yFinalDec - yEndDec;
+L653: 
+L654:                 r.Metrics["glideOffPx"] = glideOff;
+L655:                 r.Metrics["glideDecPx"] = glideDec;
+L656:                 r.Metrics["outFramesOff"] = mOff.TotalOutFrames;
+L657:                 r.Metrics["outFramesDec"] = mDec.TotalOutFrames;
+L658:                 r.Metrics["ratio"] = glideOff > 0.1 ? (glideDec / glideOff) : 1.0;

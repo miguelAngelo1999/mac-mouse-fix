@@ -1,0 +1,908 @@
+MMF WINDOWS SCROLL-PHYSICS REVIEW — PART 2B (BRIDGE / HOOK / SWALLOW QUEUE / BACKEND SWITCH / S14-18 / R7)
+Source tree: 5f723c36d03b7afed6f729925a3d88be1e8c3787
+L<n>: = REAL source line number at that commit.
+
+========================================================================
+MmfWinBridge.cs [L1555-1760] _swallowedWheelQueue/EnqueuePassThroughSentinel/TryPopSwallowedWheel/OnRawWheelPacket
+========================================================================
+L1555: 
+L1556:         private static void EnqueueSwallowedWheel(SwallowedWheelEntry entry)
+L1557:         {
+L1558:             long now = System.Diagnostics.Stopwatch.GetTimestamp();
+L1559:             entry.QpcTicks = now;
+L1560:             lock (_swallowedWheelLock)
+L1561:             {
+L1562:                 PruneSwallowedWheelLocked(now);
+L1563:                 while (_swallowedWheelQueue.Count >= SwallowedWheelMaxCap)
+L1564:                 {
+L1565:                     SwallowedWheelEntry evicted = _swallowedWheelQueue[0];
+L1566:                     _swallowedWheelQueue.RemoveAt(0);
+L1567:                     if (evicted.IsButtonChord && _pendingChordWheelCount > 0)
+L1568:                         _pendingChordWheelCount--;
+L1569:                 }
+L1570:                 _swallowedWheelQueue.Add(entry);
+L1571:                 if (entry.IsButtonChord)
+L1572:                     _pendingChordWheelCount++;
+L1573:             }
+L1574:         }
+L1575: 
+L1576:         // On Windows, WH_MOUSE_LL runs synchronously inside input dispatch before
+L1577:         // WM_INPUT is delivered to user-mode message loops (including synthesized
+L1578:         // Win11 25H2 PTP -> WM_MOUSEWHEEL echoes). Calling EnqueueSwallowedWheel /
+L1579:         // EnqueuePassThroughSentinel synchronously inside HookCallback BEFORE
+L1580:         // returning (IntPtr)1 or calling CallNextHookEx guarantees FIFO ordering.
+L1581:         private static void EnqueuePassThroughSentinel(bool fromHWheel, short rawDelta, bool isInjected)
+L1582:         {
+L1583:             long now = System.Diagnostics.Stopwatch.GetTimestamp();
+L1584:             SwallowedWheelEntry sentinel = new SwallowedWheelEntry();
+L1585:             sentinel.FromHWheel = fromHWheel;
+L1586:             sentinel.RawDelta = rawDelta;
+L1587:             sentinel.IsPassThroughSentinel = true;
+L1588:             sentinel.IsInjected = isInjected;
+L1589:             sentinel.QpcTicks = now;
+L1590:             lock (_swallowedWheelLock)
+L1591:             {
+L1592:                 PruneSwallowedWheelLocked(now);
+L1593:                 if (!isInjected)
+L1594:                 {
+L1595:                     for (int i = _swallowedWheelQueue.Count - 1; i >= 0; i--)
+L1596:                     {
+L1597:                         SwallowedWheelEntry e = _swallowedWheelQueue[i];
+L1598:                         if (!e.IsPassThroughSentinel)
+L1599:                         {
+L1600:                             double ageSec = (now - e.QpcTicks) * _swallowedWheelSecPerTick;
+L1601:                             if (ageSec > SwallowedWheelStaleOnPassThroughSec)
+L1602:                             {
+L1603:                                 _swallowedWheelQueue.RemoveAt(i);
+L1604:                                 if (e.IsButtonChord && _pendingChordWheelCount > 0)
+L1605:                                     _pendingChordWheelCount--;
+L1606:                             }
+L1607:                         }
+L1608:                     }
+L1609:                 }
+L1610:                 while (_swallowedWheelQueue.Count >= SwallowedWheelMaxCap)
+L1611:                 {
+L1612:                     SwallowedWheelEntry evicted = _swallowedWheelQueue[0];
+L1613:                     _swallowedWheelQueue.RemoveAt(0);
+L1614:                     if (evicted.IsButtonChord && _pendingChordWheelCount > 0)
+L1615:                         _pendingChordWheelCount--;
+L1616:                 }
+L1617:                 _swallowedWheelQueue.Add(sentinel);
+L1618:             }
+L1619:         }
+L1620: 
+L1621:         private static SwallowedWheelEntry TryPopSwallowedWheel(bool fromHWheel, short rawDelta, bool isZeroDevice)
+L1622:         {
+L1623:             long now = System.Diagnostics.Stopwatch.GetTimestamp();
+L1624:             lock (_swallowedWheelLock)
+L1625:             {
+L1626:                 PruneSwallowedWheelLocked(now);
+L1627:                 int matchIdx = -1;
+L1628:                 if (isZeroDevice)
+L1629:                 {
+L1630:                     // Prefer matching a third-party untagged SendInput sentinel first so
+L1631:                     // an unrelated injected event never steals a queued real mouse tick.
+L1632:                     for (int i = 0; i < _swallowedWheelQueue.Count; i++)
+L1633:                     {
+L1634:                         SwallowedWheelEntry e = _swallowedWheelQueue[i];
+L1635:                         if (e.IsPassThroughSentinel && e.IsInjected && e.FromHWheel == fromHWheel && e.RawDelta == rawDelta)
+L1636:                         {
+L1637:                             double ageSec = (now - e.QpcTicks) * _swallowedWheelSecPerTick;
+L1638:                             if (ageSec <= SwallowedWheelMatchAgeSec)
+L1639:                             {
+L1640:                                 matchIdx = i;
+L1641:                                 break;
+L1642:                             }
+L1643:                         }
+L1644:                     }
+L1645:                     // Next, match a swallowed non-sentinel entry using a tighter age
+L1646:                     // window (Win11 25H2 PTP synthesized echo re-emission). Never match
+L1647:                     // a real-hardware pass-through sentinel as an echo.
+L1648:                     if (matchIdx < 0)
+L1649:                     {
+L1650:                         for (int i = 0; i < _swallowedWheelQueue.Count; i++)
+L1651:                         {
+L1652:                             SwallowedWheelEntry e = _swallowedWheelQueue[i];
+L1653:                             if (e.IsPassThroughSentinel) continue;
+L1654:                             if (e.FromHWheel == fromHWheel && e.RawDelta == rawDelta)
+L1655:                             {
+L1656:                                 double ageSec = (now - e.QpcTicks) * _swallowedWheelSecPerTick;
+L1657:                                 if (ageSec <= SwallowedWheelEchoMatchAgeSec)
+L1658:                                 {
+L1659:                                     matchIdx = i;
+L1660:                                     break;
+L1661:                                 }
+L1662:                             }
+L1663:                         }
+L1664:                     }
+L1665:                 }
+L1666:                 else
+L1667:                 {
+L1668:                     // Real hardware mouse (hDevice != 0): match oldest real entry or
+L1669:                     // hardware pass-through sentinel in FIFO order, skipping injected
+L1670:                     // third-party SendInput sentinels.
+L1671:                     for (int i = 0; i < _swallowedWheelQueue.Count; i++)
+L1672:                     {
+L1673:                         SwallowedWheelEntry e = _swallowedWheelQueue[i];
+L1674:                         if (e.IsPassThroughSentinel && e.IsInjected) continue;
+L1675:                         if (e.FromHWheel == fromHWheel && e.RawDelta == rawDelta)
+L1676:                         {
+L1677:                             double ageSec = (now - e.QpcTicks) * _swallowedWheelSecPerTick;
+L1678:                             if (ageSec <= SwallowedWheelMatchAgeSec)
+L1679:                             {
+L1680:                                 matchIdx = i;
+L1681:                                 break;
+L1682:                             }
+L1683:                         }
+L1684:                     }
+L1685:                 }
+L1686:                 if (matchIdx >= 0)
+L1687:                 {
+L1688:                     SwallowedWheelEntry popped = _swallowedWheelQueue[matchIdx];
+L1689:                     _swallowedWheelQueue.RemoveAt(matchIdx);
+L1690:                     if (popped.IsButtonChord && _pendingChordWheelCount > 0)
+L1691:                         _pendingChordWheelCount--;
+L1692:                     return popped;
+L1693:                 }
+L1694:             }
+L1695:             return null;
+L1696:         }
+L1697: 
+L1698:         private static void PruneSwallowedWheelLocked(long nowTicks)
+L1699:         {
+L1700:             int removeCount = 0;
+L1701:             while (removeCount < _swallowedWheelQueue.Count)
+L1702:             {
+L1703:                 double ageSec = (nowTicks - _swallowedWheelQueue[removeCount].QpcTicks) * _swallowedWheelSecPerTick;
+L1704:                 if (ageSec > SwallowedWheelPruneAgeSec)
+L1705:                 {
+L1706:                     if (_swallowedWheelQueue[removeCount].IsButtonChord && _pendingChordWheelCount > 0)
+L1707:                         _pendingChordWheelCount--;
+L1708:                     removeCount++;
+L1709:                 }
+L1710:                 else break;
+L1711:             }
+L1712:             if (removeCount > 0) _swallowedWheelQueue.RemoveRange(0, removeCount);
+L1713:         }
+L1714: 
+L1715:         private static void ClearSwallowedWheelQueue()
+L1716:         {
+L1717:             lock (_swallowedWheelLock)
+L1718:             {
+L1719:                 _swallowedWheelQueue.Clear();
+L1720:                 _pendingChordWheelCount = 0;
+L1721:             }
+L1722:         }
+L1723: 
+L1724:         private static void OnRawWheelPacket(IntPtr hDevice, uint extraInfo, short rawDelta, bool fromHWheel)
+L1725:         {
+L1726:             if (rawDelta == 0) return;
+L1727: 
+L1728:             // Ignore our own SendInput(MagicTag) and any tagged third-party SendInput
+L1729:             // completely BEFORE touching _swallowedWheelQueue so they can never steal
+L1730:             // a queued real mouse tick.
+L1731:             if (hDevice == IntPtr.Zero && extraInfo != 0)
+L1732:                 return;
+L1733: 
+L1734:             bool isZeroDevice = (hDevice == IntPtr.Zero);
+L1735:             SwallowedWheelEntry entry = TryPopSwallowedWheel(fromHWheel, rawDelta, isZeroDevice);
+L1736: 
+L1737:             // Unrelated third-party untagged SendInput matched its FIFO sentinel: drop cleanly.
+L1738:             if (entry != null && entry.IsPassThroughSentinel)
+L1739:                 return;
+L1740: 
+L1741:             if (isZeroDevice)
+L1742:             {
+L1743:                 // Windows 11 PTP -> WM_MOUSEWHEEL synthesized echo (extraInfo == 0):
+L1744:                 // NEVER route into RouteWheel / PtpScrollSession / chords. If WH_MOUSE_LL
+L1745:                 // swallowed it (legacy Win32 target like EDIT, including during an active
+L1746:                 // SmoothPanScroll drag with IsSwallowOnly == true), re-emit verbatim with MagicTag.
+L1747:                 if (extraInfo == 0 && entry != null)
+L1748:                 {
+L1749:                     Win32Input.SendWheel(fromHWheel ? 0 : rawDelta, fromHWheel ? rawDelta : 0, SmoothWheelSession.MagicTag);
+L1750:                     if (InputDebugStream.Enabled)
+L1751:                     {
+L1752:                         byte fl = (byte)(InputDebugStream.FlagPassThrough | InputDebugStream.FlagInjected);
+L1753:                         if (fromHWheel) fl |= InputDebugStream.FlagHorizontal;
+L1754:                         InputDebugStream.RecordIndexed(
+L1755:                             InputDebugStream.SourceRawInput,
+L1756:                             InputDebugStream.KindPassThrough,
+L1757:                             0, 0,
+L1758:                             rawDelta, 0,
+L1759:                             0.0, 0.0,
+L1760:                             0, 0,
+
+========================================================================
+MmfWinBridge.cs [L1820-1875] ExecuteStopScroll
+========================================================================
+L1820:                         {
+L1821:                             InputDebugStream.Record(InputDebugStream.SourceWin32Hook, InputDebugStream.KindClick,
+L1822:                                 (short)entry.TiltId, 0, entry.RawDelta, 0, 0.0, 0.0, (byte)tiltRemap.ClickAction, 0,
+L1823:                                 InputDebugStream.FlagSwallowed | InputDebugStream.FlagHorizontal, "TiltRemap");
+L1824:                         }
+L1825:                         if (tiltRemap.ClickAction == RemapAction.StopScroll)
+L1826:                         {
+L1827:                             ExecuteStopScroll();
+L1828:                         }
+L1829:                         else if (_remap != null)
+L1830:                         {
+L1831:                             _remap.ExecuteClick(tiltRemap.ClickAction, tiltRemap.ClickShortcutVk, tiltRemap.ClickShortcutMods);
+L1832:                         }
+L1833:                     }
+L1834:                 }
+L1835:                 return;
+L1836:             }
+L1837: 
+L1838:             if (entry.IsButtonChord)
+L1839:             {
+L1840:                 bool sameHeld = false;
+L1841:                 ushort heldCid = entry.HeldBtnCid;
+L1842:                 bool disarmAccidentalPan = false;
+L1843:                 lock (_btnLock)
+L1844:                 {
+L1845:                     if (_btnDown && _btnWhichId == entry.HeldBtnId)
+L1846:                     {
+L1847:                         sameHeld = true;
+L1848:                         _btnUsedAsChord = true;
+L1849:                         _btnUsedAsScrollChord = true;
+L1850:                         CancelHoldTimerLocked();
+L1851:                         heldCid = _btnWhichCid;
+L1852:                         if (_btnDragActionActive == RemapAction.SmoothPanScroll)
+L1853:                         {
+L1854:                             _btnDragTriggered = false;
+L1855:                             _btnDragActionActive = RemapAction.None;
+L1856:                             _btnDragAxis = 0;
+L1857:                             disarmAccidentalPan = true;
+L1858:                         }
+L1859:                     }
+L1860:                 }
+L1861:                 if (disarmAccidentalPan)
+L1862:                 {
+L1863:                     _inertia.Cancel();
+L1864:                     if (_scroll != null)
+L1865:                     {
+L1866:                         _scroll.EndPanHold();
+L1867:                         _scroll.CancelPending();
+L1868:                     }
+L1869:                     UnfreezePointer();
+L1870:                 }
+L1871: 
+L1872:                 if (InputDebugStream.Enabled)
+L1873:                 {
+L1874:                     byte fl = InputDebugStream.FlagSwallowed;
+L1875:                     if (entry.FromHWheel) fl |= InputDebugStream.FlagHorizontal;
+
+========================================================================
+MmfWinBridge.cs [L4235-4340] DrainPendingRawInputs
+========================================================================
+L4235:                         _rawInput.DrainPendingRawInputs();
+L4236:                     }
+L4237:                     ProcessActiveDragDelta(rawDx, rawDy, info.pt.x, info.pt.y, false, isInjected);
+L4238:                 }
+L4239:                 if (_pointerFreeze != null && _pointerFreeze.IsFrozen)
+L4240:                 {
+L4241:                     return new IntPtr(1);
+L4242:                 }
+L4243:                 return Win32Input.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+L4244:             }
+L4245: 
+L4246:             // ---- Button UP ----
+L4247:             if (msg == Win32Input.WM_MBUTTONUP && _btnDown && _btnWhichId == MmfConfig.ButtonMiddle)
+L4248:             {
+L4249:                 return EndButton(MmfConfig.ButtonMiddle);
+L4250:             }
+L4251:             if (msg == Win32Input.WM_XBUTTONUP && _btnDown)
+L4252:             {
+L4253:                 int upId;
+L4254:                 if (TryMapXButton(info.mouseData, out upId) && upId == _btnWhichId)
+L4255:                     return EndButton(upId);
+L4256:                 // An X-up for a button we are not tracking: pass through.
+L4257:                 return Win32Input.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+L4258:             }
+L4259: 
+L4260:             // ---- Wheel ----
+L4261:             if (msg == Win32Input.WM_MOUSEWHEEL || msg == Win32Input.WM_MOUSEHWHEEL)
+L4262:             {
+L4263:                 bool hwheel = msg == Win32Input.WM_MOUSEHWHEEL;
+L4264:                 short rawDelta = unchecked((short)((info.mouseData >> 16) & 0xFFFF));
+L4265:                 if (rawDelta == 0)
+L4266:                     return Win32Input.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+L4267:                 bool useRawWheelCorrelation = !isInjected && _rawInput != null && _rawInput.IsRunning;
+L4268: 
+L4269:                 // Live modifier bitmask (checked once per event, honoring customizable masks).
+L4270:                 int curMods = GetCurrentKeyModMask();
+L4271:                 int modHoriz = cfg != null ? cfg.GetEffectiveModHorizontalMask() : MmfConfig.KeyModShift;
+L4272:                 int modZoom = cfg != null ? cfg.GetEffectiveModZoomMask() : MmfConfig.KeyModCtrl;
+L4273:                 int modPrecise = cfg != null ? cfg.GetEffectiveModPreciseMask() : MmfConfig.KeyModAlt;
+L4274:                 int modSwift = cfg != null ? cfg.GetEffectiveModSwiftMask() : (MmfConfig.KeyModCtrl | MmfConfig.KeyModShift);
+L4275: 
+L4276:                 // ---- Horizontal wheel tilt (WM_MOUSEHWHEEL) ----
+L4277:                 // delta<0 == tilt left (ButtonId 6), delta>0 == tilt right (ButtonId 7).
+L4278:                 if (hwheel)
+L4279:                 {
+L4280:                     int tiltId = rawDelta < 0 ? ButtonTiltLeft : ButtonTiltRight;
+L4281:                     string tiltName = rawDelta < 0 ? "Tilt Wheel Left" : "Tilt Wheel Right";
+L4282: 
+L4283:                     // Capture BEFORE globallyEnabled: tilt can be bound even when paused.
+L4284:                     if (TryConsumeCapture(tiltId, 0, tiltName))
+L4285:                         return new IntPtr(1);
+L4286: 
+L4287:                     // P0-7 fix: gate tilt remap on BOTH buttonsActive (or ToggleMmf) AND !disableAll.
+L4288:                     ButtonRemap tiltRemap = ResolveButtonRemap(cfg, info.pt.x, info.pt.y, tiltId);
+L4289:                     bool allowTiltToggle = HasToggleMmfBinding(tiltRemap);
+L4290:                     if (buttonsActive || allowTiltToggle)
+L4291:                     {
+L4292:                         ScrollMode tMode; bool tInv; double tSpd; bool tDisable;
+L4293:                         ResolveRouting(info.pt.x, info.pt.y, out tMode, out tInv, out tSpd, out tDisable);
+L4294:                         if (!tDisable || allowTiltToggle)
+L4295:                         {
+L4296:                             if (tiltRemap != null && tiltRemap.ClickAction != RemapAction.None
+L4297:                                 && tiltRemap.ClickAction != RemapAction.DefaultPassThrough)
+L4298:                             {
+L4299:                                 SwallowedWheelEntry tiltEntry = new SwallowedWheelEntry();
+L4300:                                 tiltEntry.FromHWheel = true;
+L4301:                                 tiltEntry.RawDelta = rawDelta;
+L4302:                                 tiltEntry.CursorX = info.pt.x;
+L4303:                                 tiltEntry.CursorY = info.pt.y;
+L4304:                                 tiltEntry.IsInjected = isInjected;
+L4305:                                 tiltEntry.GloballyEnabled = globallyEnabled;
+L4306:                                 tiltEntry.ScrollActive = scrollActive;
+L4307:                                 tiltEntry.IsTiltRemap = true;
+L4308:                                 tiltEntry.TiltId = tiltId;
+L4309:                                 tiltEntry.TiltName = tiltName;
+L4310:                                 tiltEntry.TiltRemap = tiltRemap;
+L4311:                                 tiltEntry.AppName = _appCache.LastResolvedName;
+L4312:                                 if (useRawWheelCorrelation)
+L4313:                                     EnqueueSwallowedWheel(tiltEntry);
+L4314:                                 else
+L4315:                                     ProcessSwallowedWheel(tiltEntry);
+L4316:                                 return new IntPtr(1);
+L4317:                             }
+L4318:                         }
+L4319:                     }
+L4320:                     // No tilt remap (or disabled): fall through to normal horizontal scroll below.
+L4321:                 }
+L4322: 
+L4323:                 // Customizable Zoom modifier (default Ctrl+Wheel) or active PTP pinch fallback:
+L4324:                 // pass through cleanly so EVERY Windows app zooms natively with zero feedback loop.
+L4325:                 if (!hwheel && modZoom != MmfConfig.KeyModNone && curMods == modZoom)
+L4326:                 {
+L4327:                     CancelPanFling();
+L4328:                     _mediaFlywheel.StopFlywheel();
+L4329:                     CancelRotateZoomFling(true);
+L4330:                     bool gestureActive = (_gestures != null && _gestures.IsActive);
+L4331:                     if (!gestureActive)
+L4332:                     {
+L4333:                         if (_scroll != null) _scroll.CancelPending();
+L4334:                         if (_smoothWheel != null) _smoothWheel.CancelPending();
+L4335:                         _analyzer.Reset();
+L4336:                         _lastSwSignX = 0;
+L4337:                         _lastSwSignY = 0;
+L4338:                     }
+L4339:                     ScrollDebugLog.LogInput(hwheel, rawDelta, isInjected, scrollActive, "CtrlZoom", 0.0, true, false, 0.0, 0.0, 1.0, 1.0, 0.0, "PassThrough");
+L4340:                     if (InputDebugStream.Enabled)
+
+========================================================================
+MmfWinBridge.cs [L7625-7695 & 8060-8089] DrainPtpBackendSwitches/ForceReopenPtpBackend
+========================================================================
+L7625:                 _ptpSwitchWorkerRunning = true;
+L7626:             }
+L7627: 
+L7628:             try
+L7629:             {
+L7630:                 ThreadPool.QueueUserWorkItem(delegate { DrainPtpBackendSwitches(); });
+L7631:             }
+L7632:             catch (Exception ex)
+L7633:             {
+L7634:                 lock (_ptpDesiredLock)
+L7635:                 {
+L7636:                     _ptpSwitchWorkerRunning = false;
+L7637:                 }
+L7638:                 Log("[PTP] Failed to queue hot-switch worker: " + ex.Message);
+L7639:             }
+L7640:         }
+L7641: 
+L7642:         private static void DrainPtpBackendSwitches()
+L7643:         {
+L7644:             bool normalExit = false;
+L7645:             try
+L7646:             {
+L7647:                 while (true)
+L7648:                 {
+L7649:                     string target;
+L7650:                     lock (_ptpDesiredLock)
+L7651:                     {
+L7652:                         bool sameBackend = string.Equals(_desiredPtpBackend, _lastRequestedPtpBackend, StringComparison.OrdinalIgnoreCase);
+L7653:                         if (_shuttingDown || (sameBackend && !_ptpSwitchForceReopen))
+L7654:                         {
+L7655:                             _ptpSwitchForceReopen = false;
+L7656:                             _ptpSwitchWorkerRunning = false;
+L7657:                             normalExit = true;
+L7658:                             return;
+L7659:                         }
+L7660:                         _ptpSwitchForceReopen = false;
+L7661:                         target = _desiredPtpBackend;
+L7662:                     }
+L7663: 
+L7664:                     SwitchPtpBackendLive(target);
+L7665:                 }
+L7666:             }
+L7667:             catch (Exception ex)
+L7668:             {
+L7669:                 Log("[PTP] Hot-switch worker error: " + ex.Message);
+L7670:             }
+L7671:             finally
+L7672:             {
+L7673:                 if (!normalExit)
+L7674:                 {
+L7675:                     lock (_ptpDesiredLock)
+L7676:                     {
+L7677:                         _ptpSwitchWorkerRunning = false;
+L7678:                     }
+L7679:                 }
+L7680:             }
+L7681:         }
+L7682: 
+L7683:         private static void SwitchPtpBackendLive(string requestedBackend)
+L7684:         {
+L7685:             string req = MmfConfig.NormalizePtpBackend(requestedBackend);
+L7686:             if (!string.IsNullOrEmpty(_cliPtpBackendOverride))
+L7687:             {
+L7688:                 Log(string.Format("[PTP] Hot-switch skipped (requested={0}, active cli-override={1}).",
+L7689:                     req, _cliPtpBackendOverride));
+L7690:                 return;
+L7691:             }
+L7692:             if (_shuttingDown) return;
+L7693: 
+L7694:             MmfTrayApp trayToNotify = null;
+L7695:             lock (_ptpSwitchLock)
+L8060:             {
+L8061:                 TelemetryClient tel = _telemetry;
+L8062:                 if (tel != null)
+L8063:                 {
+L8064:                     tel.SendTestEventAsync(onComplete);
+L8065:                 }
+L8066:                 else if (onComplete != null)
+L8067:                 {
+L8068:                     onComplete(false, "Telemetry client is not running.");
+L8069:                 }
+L8070:             };
+L8071:             svc.ProbeDriverStatus = ProbeDriverStatus;
+L8072:             svc.LaunchInstallDriverElevated = LaunchInstallDriverElevated;
+L8073:             svc.LaunchInstallUsbipDriverElevated = LaunchInstallUsbipDriverElevated;
+L8074:             svc.LaunchEnableTestModeElevated = LaunchEnableTestModeElevated;
+L8075:             svc.LaunchInstallDriverElevatedProc = LaunchInstallDriverElevatedProc;
+L8076:             svc.LaunchInstallUsbipDriverElevatedProc = LaunchInstallUsbipDriverElevatedProc;
+L8077:             svc.LaunchEnableTestModeElevatedProc = LaunchEnableTestModeElevatedProc;
+L8078:             svc.ForceReopenPtpBackend = delegate(string req)
+L8079:             {
+L8080:                 MmfConfig c = Cfg();
+L8081:                 string fallback = c != null ? c.PtpBackend : "auto";
+L8082:                 RequestPtpBackendSwitchAsync(string.IsNullOrEmpty(req) ? fallback : req, true);
+L8083:             };
+L8084:             svc.GetActivePtpBackend = delegate { return ActivePtpBackend; };
+L8085:             svc.ExportDiagnosticsZip = ExportDiagnosticsZip;
+L8086:             return svc;
+L8087:         }
+L8088:     }
+L8089: }
+
+========================================================================
+QaSuite2Scroll.cs S14 [L810-930]
+========================================================================
+L810:                 cfg.MomentumArrest = 1;    // DirectionChange
+L811:                 ConfigIniHelper.WriteScenarioConfig(cfg);
+L812:                 bridge.Restart(false);
+L813: 
+L814:                 string tracesPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "m720_real_traces.json");
+L815:                 int[] fsDtMs;
+L816:                 int[] fsRawDelta;
+L817:                 bool[] fsIsHWheel;
+L818:                 LoadTraceForS14(tracesPath, "freespin_decel_and_bounces", out fsDtMs, out fsRawDelta, out fsIsHWheel);
+L819: 
+L820:                 int[] hvDtMs;
+L821:                 int[] hvRawDelta;
+L822:                 bool[] hvIsHWheel;
+L823:                 LoadTraceForS14(tracesPath, "high_vel_decay_to_1", out hvDtMs, out hvRawDelta, out hvIsHWheel);
+L824: 
+L825:                 IntPtr hwndExplorer = IntPtr.Zero;
+L826:                 try
+L827:                 {
+L828:                     hwndExplorer = ExplorerRubberBandHelper.LaunchExplorerHomeWindow(5000);
+L829:                     if (hwndExplorer == IntPtr.Zero)
+L830:                         throw new Exception("Failed to open new Windows File Explorer (Home) window within 5s");
+L831: 
+L832:                     Thread.Sleep(550);
+L833:                     double dpiScale = QaWin32.GetWindowDpiScale(hwndExplorer);
+L834:                     if (dpiScale < 1.0) dpiScale = 1.0;
+L835: 
+L836:                     QaWin32.RECT rcWork;
+L837:                     if (!QaWin32.GetMonitorWorkArea(hwndExplorer, out rcWork))
+L838:                     {
+L839:                         rcWork = new QaWin32.RECT();
+L840:                         rcWork.Left = 0; rcWork.Top = 0; rcWork.Right = 1920; rcWork.Bottom = 1040;
+L841:                     }
+L842:                     int winW = Math.Min((int)Math.Round(760.0 * dpiScale), Math.Max(680, rcWork.Width - 120));
+L843:                     int winH = Math.Min((int)Math.Round(560.0 * dpiScale), Math.Max(520, rcWork.Height - 100));
+L844:                     int winX = rcWork.Left + 60;
+L845:                     int winY = rcWork.Top + 40;
+L846: 
+L847:                     ExplorerRubberBandHelper.PositionAndFocus(hwndExplorer, winX, winY, winW, winH, dpiScale, mouse);
+L848:                     Thread.Sleep(450);
+L849: 
+L850:                     QaWin32.RECT cl;
+L851:                     if (!QaWin32.GetClientScreenRect(hwndExplorer, out cl) || cl.Width < 300 || cl.Height < 250)
+L852:                         throw new Exception("Invalid File Explorer client screen rect");
+L853: 
+L854:                     // Cursor sits on right side of file list (74% width, 65% height), clear of capture ROI.
+L855:                     int curX = cl.Left + (cl.Width * 74) / 100;
+L856:                     int curY = cl.Top + (cl.Height * 65) / 100;
+L857:                     mouse.MoveToScreenPoint(curX, curY);
+L858:                     Thread.Sleep(180);
+L859: 
+L860:                     IntPtr rootAtCur = ExplorerRubberBandHelper.GetRootWindowAtPoint(curX, curY);
+L861:                     if (rootAtCur != hwndExplorer)
+L862:                     {
+L863:                         throw new Exception(string.Format("File Explorer is occluded at cursor ({0},{1}): got root 0x{2:X}, expected 0x{3:X}",
+L864:                             curX, curY, rootAtCur.ToInt64(), hwndExplorer.ToInt64()));
+L865:                     }
+L866: 
+L867:                     // Pre-scroll cleanly to the bottom boundary so Explorer rests at the bottom edge.
+L868:                     mouse.WheelStream(-120, 14, 25);
+L869:                     Thread.Sleep(1300);
+L870: 
+L871:                     // Choose a cursor-free, high-texture ROI in the main Home file list (32%..58% width).
+L872:                     int roiTop = cl.Top + (int)Math.Round(195.0 * dpiScale);
+L873:                     int roiBottom = cl.Bottom - (int)Math.Round(36.0 * dpiScale);
+L874:                     int roiHeight = roiBottom - roiTop;
+L875:                     if (roiHeight < 140)
+L876:                     {
+L877:                         roiTop = cl.Top + (cl.Height * 35) / 100;
+L878:                         roiBottom = cl.Bottom - 20;
+L879:                         roiHeight = roiBottom - roiTop;
+L880:                     }
+L881:                     int roiWidth = (cl.Width * 24) / 100;
+L882:                     int roiLeft = ExplorerRubberBandHelper.PickBestTextureBandLeft(cl, roiTop, roiWidth, roiHeight);
+L883: 
+L884:                     // ---- Sub-run A: Continuous 3.0s high-velocity downward spin (-120 x 150 @ 20ms) ----
+L885:                     long offA = ScrollLogReader.MarkOffset();
+L886:                     ExplorerSubRunMetrics runA = ExplorerRubberBandHelper.RunMeasuredSpin(
+L887:                         roiLeft, roiTop, roiWidth, roiHeight,
+L888:                         delegate
+L889:                         {
+L890:                             mouse.WheelStream(-120, 150, 20);
+L891:                         },
+L892:                         0.0);
+L893:                     ScrollLogMetrics logA = ScrollLogReader.ReadSince(offA);
+L894:                     AssertInvariants("S14-SubRunA", logA, true);
+L895: 
+L896:                     // Ensure settled back at bottom boundary before Sub-run B.
+L897:                     mouse.WheelStream(-120, 8, 25);
+L898:                     Thread.Sleep(1200);
+L899: 
+L900:                     // ---- Sub-run B: Real recorded M720 freespin_decel_and_bounces trace ----
+L901:                     // Compute exact duration of the initial unidirectional downward spin before the
+L902:                     // real M720 flywheel physically bounces upward (rawDelta > 0 at ~748ms).
+L903:                     double firstReversalMs = 0.0;
+L904:                     double accumMs = 0.0;
+L905:                     for (int i = 0; i < fsRawDelta.Length; i++)
+L906:                     {
+L907:                         accumMs += fsDtMs[i];
+L908:                         if (i > 0 && fsRawDelta[i] > 0)
+L909:                         {
+L910:                             firstReversalMs = accumMs;
+L911:                             break;
+L912:                         }
+L913:                     }
+L914: 
+L915:                     long offB = ScrollLogReader.MarkOffset();
+L916:                     ExplorerSubRunMetrics runB = ExplorerRubberBandHelper.RunMeasuredSpin(
+L917:                         roiLeft, roiTop, roiWidth, roiHeight,
+L918:                         delegate
+L919:                         {
+L920:                             mouse.ReplayScrollTrace(fsDtMs, fsRawDelta, fsIsHWheel);
+L921:                         },
+L922:                         firstReversalMs);
+L923:                     ScrollLogMetrics logB = ScrollLogReader.ReadSince(offB);
+L924:                     AssertInvariants("S14-SubRunB", logB, true);
+L925: 
+L926:                     // ---- Sub-run C: Real recorded M720 high_vel_decay_to_1 trace (194 ev, purely downward) ----
+L927:                     mouse.WheelStream(-120, 10, 25);
+L928:                     Thread.Sleep(1200);
+L929:                     long offC = ScrollLogReader.MarkOffset();
+L930:                     ExplorerSubRunMetrics runC = ExplorerRubberBandHelper.RunMeasuredSpin(
+
+========================================================================
+QaSuite2Scroll.cs S16 [L1110-1190]
+========================================================================
+L1110:                 Thread.Sleep(110);
+L1111:                 mouse.WheelStream(-120, 4, 110);
+L1112:                 double yAfterSlow = target.GetState().ScrollTop;
+L1113:                 Thread.Sleep(1200);
+L1114:                 double yAfterStop = target.GetState().ScrollTop;
+L1115:                 ScrollLogMetrics mA = ScrollLogReader.ReadSince(offA);
+L1116:                 AssertInvariants("S16a-DecelFlick", mA, true);
+L1117: 
+L1118:                 double aActiveMove = yAfterSlow - a0.ScrollTop;
+L1119:                 double aPostStopGlide = Math.Abs(yAfterStop - yAfterSlow);
+L1120: 
+L1121:                 // (b) 65 ms mid-scroll pause + reversal: HardStopIdleMs=95ms must NOT fire false brakeHard mid-scroll
+L1122:                 // Space reverse ticks at 45ms (> 20ms FastSpinInterval even under VM jitter) so the reversal
+L1123:                 // stays inside ONE continuous session (SessionCount==1, DirFlipArrestedCount>=1) with 0 brakeHard.
+L1124:                 target.Reset(1000, 14000);
+L1125:                 Thread.Sleep(150);
+L1126:                 long offB = ScrollLogReader.MarkOffset();
+L1127:                 QaTargetSnapshot b0 = target.GetState();
+L1128:                 mouse.WheelStream(-120, 10, 14);
+L1129:                 Thread.Sleep(65);
+L1130:                 mouse.WheelStream(120, 10, 45);
+L1131:                 Thread.Sleep(1100);
+L1132:                 QaTargetSnapshot b1 = target.GetState();
+L1133:                 ScrollLogMetrics mB = ScrollLogReader.ReadSince(offB);
+L1134:                 AssertInvariants("S16b-PauseRev", mB, false);
+L1135: 
+L1136:                 double bPeakDown = b1.MaxScrollTop - b0.ScrollTop;
+L1137:                 double bRevBack = b1.MaxScrollTop - b1.ScrollTop;
+L1138: 
+L1139:                 // (c) Single gentle raw=+2 nudge -> clean settle (NOT a 750-unit ballistic jump)
+L1140:                 target.Reset(1000, 5000);
+L1141:                 Thread.Sleep(150);
+L1142:                 long offC = ScrollLogReader.MarkOffset();
+L1143:                 QaTargetSnapshot c0 = target.GetState();
+L1144:                 mouse.WheelTick(2);
+L1145:                 Thread.Sleep(260);
+L1146:                 QaTargetSnapshot c1 = target.GetState();
+L1147:                 double cSingleDy = Math.Abs(c1.ScrollTop - c0.ScrollTop);
+L1148:                 // Follow with 2 more gentle +2 ticks so the 0.049 hi-res threshold fires a real PTP nudge session
+L1149:                 mouse.WheelStream(2, 2, 35);
+L1150:                 Thread.Sleep(800);
+L1151:                 QaTargetSnapshot c2 = target.GetState();
+L1152:                 ScrollLogMetrics mC = ScrollLogReader.ReadSince(offC);
+L1153:                 AssertInvariants("S16c-GentlePlus2", mC, true);
+L1154: 
+L1155:                 double cNudgeDy = Math.Abs(c2.ScrollTop - c0.ScrollTop);
+L1156: 
+L1157:                 r.Metrics["A_activeMovePx"] = aActiveMove;
+L1158:                 r.Metrics["A_postStopGlidePx"] = aPostStopGlide;
+L1159:                 r.Metrics["A_maxAbsExitVel"] = mA.MaxAbsExitVel;
+L1160:                 r.Metrics["A_releaseModes"] = string.Join(",", mA.ReleaseModes.ToArray());
+L1161: 
+L1162:                 r.Metrics["B_peakDownPx"] = bPeakDown;
+L1163:                 r.Metrics["B_revBackPx"] = bRevBack;
+L1164:                 r.Metrics["B_brakeHardCount"] = mB.BrakeHardCount;
+L1165:                 r.Metrics["B_sessionCount"] = mB.SessionCount;
+L1166:                 r.Metrics["B_dirFlipArrestedCount"] = mB.DirFlipArrestedCount;
+L1167:                 r.Metrics["B_releaseModes"] = string.Join(",", mB.ReleaseModes.ToArray());
+L1168: 
+L1169:                 r.Metrics["C_singlePlus2DyPx"] = cSingleDy;
+L1170:                 r.Metrics["C_gentleNudgeDyPx"] = cNudgeDy;
+L1171:                 r.Metrics["C_outUnits"] = mC.TotalOutUnits;
+L1172:                 r.Metrics["C_lastReleaseMode"] = mC.LastReleaseMode;
+L1173:                 r.Metrics["C_ballisticCount"] = mC.BallisticCount;
+L1174: 
+L1175:                 if (aActiveMove <= 200.0)
+L1176:                     throw new Exception(string.Format(CultureInfo.InvariantCulture, "S16(a) decelerated flick barely moved during active ticks: {0:0.#}px", aActiveMove));
+L1177:                 if (aPostStopGlide > 2000.0 || mA.MaxAbsExitVel >= 25000.0)
+L1178:                     throw new Exception(string.Format(CultureInfo.InvariantCulture, "S16(a) runaway post-stop fling after decel ticks: glide={0:0.#}px exitVel={1:0}", aPostStopGlide, mA.MaxAbsExitVel));
+L1179:                 if (mB.BrakeHardCount != 0)
+L1180:                     throw new Exception("S16(b) false brakeHard triggered during 65ms pause+reversal: count=" + mB.BrakeHardCount);
+L1181:                 if (mB.SessionCount != 1 || mB.DirFlipArrestedCount < 1)
+L1182:                     throw new Exception(string.Format("S16(b) 65ms pause+reversal broke continuous session: sessions={0} dirFlipArrested={1}",
+L1183:                         mB.SessionCount, mB.DirFlipArrestedCount));
+L1184:                 if (bPeakDown <= 150.0 || bRevBack <= 120.0)
+L1185:                     throw new Exception(string.Format(CultureInfo.InvariantCulture, "S16(b) 65ms pause+reversal did not respond smoothly: peakDown={0:0.#}px revBack={1:0.#}px", bPeakDown, bRevBack));
+L1186:                 if (cSingleDy >= 120.0 || cNudgeDy >= 120.0)
+L1187:                     throw new Exception(string.Format(CultureInfo.InvariantCulture, "S16(c) gentle raw=+2 nudge jumped too far: single={0:0.#}px nudge={1:0.#}px", cSingleDy, cNudgeDy));
+L1188:                 if (mC.SessionCount < 1 || mC.BallisticCount > 0 || string.Equals(mC.LastReleaseMode, "ballistic", StringComparison.OrdinalIgnoreCase))
+L1189:                     throw new Exception(string.Format("S16(c) gentle raw=+2 nudge expected non-ballistic settle: sessions={0} lastMode={1} ballistic={2}",
+L1190:                         mC.SessionCount, mC.LastReleaseMode, mC.BallisticCount));
+
+========================================================================
+QaSuite2Scroll.cs S17 [L1210-1310]
+========================================================================
+L1210:                 cfg.InvertScroll = false;
+L1211:                 ConfigIniHelper.WriteScenarioConfig(cfg);
+L1212:                 bridge.Restart(false);
+L1213: 
+L1214:                 // Move MmfQaTarget/MmfQaOther out of the center click area so LegacyEditBoxHost
+L1215:                 // unambiguously owns WindowFromPoint & foreground focus during S17.
+L1216:                 target.SetBounds(1150, 700, 400, 300);
+L1217:                 otherTarget.SetBounds(1170, 720, 400, 300);
+L1218: 
+L1219:                 LegacyEditBoxHost host = new LegacyEditBoxHost();
+L1220:                 try
+L1221:                 {
+L1222:                     host.Start(220, 160, 520, 420);
+L1223:                     host.BringToTopMost(220, 160, 520, 420);
+L1224:                     Point center = host.GetCenterScreenPoint();
+L1225:                     mouse.MoveToScreenPoint(center.X, center.Y);
+L1226:                     Thread.Sleep(100);
+L1227:                     mouse.ClickButton(VhfMouseClient.BtnLeft, 30, 80);
+L1228:                     Thread.Sleep(180);
+L1229: 
+L1230:                     host.ScrollToLine(100);
+L1231:                     Thread.Sleep(150);
+L1232:                     int lineStart = host.GetFirstVisibleLine();
+L1233:                     string hostDiag = host.GetWindowDiag(center);
+L1234:                     if (!host.IsPointOverEdit(center))
+L1235:                         throw new Exception("S17 setup occluded at cursor: " + hostDiag);
+L1236:                     if (lineStart < 90 || lineStart > 110)
+L1237:                         throw new Exception("S17 setup failed to position EDIT control near line 100: got " + lineStart + " " + hostDiag);
+L1238: 
+L1239:                     long offDown = ScrollLogReader.MarkOffset();
+L1240:                     int tbWheelBefore = host.WheelMsgCount;
+L1241:                     mouse.WheelStream(-120, 10, 25);
+L1242:                     Thread.Sleep(650);
+L1243:                     int lineAfterDown = host.GetFirstVisibleLine();
+L1244:                     int tbWheelDown = host.WheelMsgCount - tbWheelBefore;
+L1245:                     ScrollLogMetrics mDown = ScrollLogReader.ReadSince(offDown);
+L1246:                     S17LogExtras exDown = S17LogExtras.ReadSince(offDown);
+L1247:                     AssertInvariants("S17-Down", mDown, true);
+L1248: 
+L1249:                     long offUp = ScrollLogReader.MarkOffset();
+L1250:                     int tbWheelBeforeUp = host.WheelMsgCount;
+L1251:                     mouse.WheelStream(120, 10, 25);
+L1252:                     Thread.Sleep(650);
+L1253:                     int lineAfterUp = host.GetFirstVisibleLine();
+L1254:                     int tbWheelUp = host.WheelMsgCount - tbWheelBeforeUp;
+L1255:                     ScrollLogMetrics mUp = ScrollLogReader.ReadSince(offUp);
+L1256:                     S17LogExtras exUp = S17LogExtras.ReadSince(offUp);
+L1257:                     AssertInvariants("S17-Up", mUp, true);
+L1258: 
+L1259:                     string downRoutes = string.Join(",", mDown.Routes.ToArray());
+L1260:                     string upRoutes = string.Join(",", mUp.Routes.ToArray());
+L1261:                     string ptpOverride = (BridgeProcessManager.PtpBackendOverride ?? "").Trim();
+L1262:                     string activeBackend = bridge != null ? (bridge.ActivePtpBackend ?? "") : "";
+L1263:                     bool isPtpBackend = !string.Equals(ptpOverride, "wheel", StringComparison.OrdinalIgnoreCase);
+L1264: 
+L1265:                     r.Metrics["hostDiag"] = hostDiag;
+L1266:                     r.Metrics["activePtpBackend"] = activeBackend;
+L1267:                     r.Metrics["isPtpBackend"] = isPtpBackend;
+L1268:                     r.Metrics["tbWheelDown"] = tbWheelDown;
+L1269:                     r.Metrics["tbWheelUp"] = tbWheelUp;
+L1270:                     r.Metrics["lineStart"] = lineStart;
+L1271:                     r.Metrics["lineAfterDown"] = lineAfterDown;
+L1272:                     r.Metrics["lineAfterUp"] = lineAfterUp;
+L1273:                     r.Metrics["downInCount"] = mDown.InCount;
+L1274:                     r.Metrics["downRoutes"] = downRoutes;
+L1275:                     r.Metrics["downMinRaw"] = mDown.MinRawSeen;
+L1276:                     r.Metrics["downMaxRaw"] = mDown.MaxRawSeen;
+L1277:                     r.Metrics["downDirFlips"] = exDown.DirFlipTotal;
+L1278:                     r.Metrics["downEchoPass"] = exDown.EchoPassCount;
+L1279:                     r.Metrics["downMaxSessionInEvents"] = exDown.MaxSessionInEvents;
+L1280:                     r.Metrics["upInCount"] = mUp.InCount;
+L1281:                     r.Metrics["upRoutes"] = upRoutes;
+L1282:                     r.Metrics["upMinRaw"] = mUp.MinRawSeen;
+L1283:                     r.Metrics["upMaxRaw"] = mUp.MaxRawSeen;
+L1284:                     r.Metrics["upDirFlips"] = exUp.DirFlipTotal;
+L1285:                     r.Metrics["upEchoPass"] = exUp.EchoPassCount;
+L1286:                     r.Metrics["upMaxSessionInEvents"] = exUp.MaxSessionInEvents;
+L1287: 
+L1288:                     if (lineAfterDown <= lineStart)
+L1289:                         throw new Exception(string.Format("S17 scroll DOWN did not move down (echo loop/jump-to-top?): start={0} afterDown={1} inCount={2} routes={3} echoPass={4} tbW={5} backend={6} {7}",
+L1290:                             lineStart, lineAfterDown, mDown.InCount, downRoutes, exDown.EchoPassCount, tbWheelDown, activeBackend, hostDiag));
+L1291:                     if (mDown.InCount < 8)
+L1292:                         throw new Exception(string.Format("S17 scroll DOWN received too few wheel events: inCount={0} < 8 routes={1} tbW={2} echoPass={3} backend={4}",
+L1293:                             mDown.InCount, downRoutes, tbWheelDown, exDown.EchoPassCount, activeBackend));
+L1294:                     if (isPtpBackend && !mDown.Routes.Contains("PTP"))
+L1295:                         throw new Exception(string.Format("S17 scroll DOWN did not exercise PTP route: routes={0} inCount={1} echoPass={2} tbW={3} backend={4}",
+L1296:                             downRoutes, mDown.InCount, exDown.EchoPassCount, tbWheelDown, activeBackend));
+L1297:                     if (isPtpBackend && exDown.EchoPassCount <= 0)
+L1298:                         throw new Exception(string.Format("S17 scroll DOWN did not trigger [PTP_ECHO_PASS]: echoPass={0} inCount={1} routes={2} tbW={3} backend={4} {5}",
+L1299:                             exDown.EchoPassCount, mDown.InCount, downRoutes, tbWheelDown, activeBackend, hostDiag));
+L1300:                     if (tbWheelDown <= 0)
+L1301:                         throw new Exception(string.Format("S17 scroll DOWN EDIT control saw no WM_MOUSEWHEEL: tbW={0} inCount={1} routes={2} echoPass={3} backend={4}",
+L1302:                             tbWheelDown, mDown.InCount, downRoutes, exDown.EchoPassCount, activeBackend));
+L1303:                     if (mDown.InCount > 25 || exDown.MaxSessionInEvents > 25)
+L1304:                         throw new Exception(string.Format("S17 scroll DOWN feedback loop detected: inCount={0} maxSessIn={1} raw=[{2}..{3}] routes={4} echoPass={5} tbW={6}",
+L1305:                             mDown.InCount, exDown.MaxSessionInEvents, mDown.MinRawSeen, mDown.MaxRawSeen, downRoutes, exDown.EchoPassCount, tbWheelDown));
+L1306:                     if (mDown.MinRawSeen <= -30000 || mDown.MaxRawSeen >= 30000)
+L1307:                         throw new Exception(string.Format("S17 scroll DOWN saw extreme raw spike (+/-30000): raw=[{0}..{1}] inCount={2} routes={3}",
+L1308:                             mDown.MinRawSeen, mDown.MaxRawSeen, mDown.InCount, downRoutes));
+L1309:                     if (exDown.DirFlipTotal > 2)
+L1310:                         throw new Exception(string.Format("S17 scroll DOWN saw DIR_FLIP storm: count={0} inCount={1} routes={2}",
+
+========================================================================
+QaSuite2Scroll.cs S18 [L1375-1450]
+========================================================================
+L1375:                     QaTargetSnapshot f0 = target.GetState();
+L1376:                     mouse.WheelStream(-120, 25, 16);
+L1377:                     double yFlickEnd = target.GetState().ScrollTop;
+L1378:                     Thread.Sleep(1200);
+L1379:                     QaTargetSnapshot f1 = target.GetState();
+L1380:                     ScrollLogMetrics mFlick = ScrollLogReader.ReadSince(offFlick);
+L1381:                     S18LogExtras exFlick = S18LogExtras.ReadSince(offFlick);
+L1382:                     AssertInvariants("S18-FastFlick", mFlick, true);
+L1383: 
+L1384:                     double flickMovePx = f1.ScrollTop - f0.ScrollTop;
+L1385:                     double flickGlidePx = f1.ScrollTop - yFlickEnd;
+L1386:                     double flickDropPct = exFlick.TotalInUnits > 0.0
+L1387:                         ? (100.0 * exFlick.TotalDroppedUnits / exFlick.TotalInUnits)
+L1388:                         : 100.0;
+L1389: 
+L1390:                     // 18b. High-res tapered scroll (raw=-45..-10..-3 @ 10 ms x 40 ticks)
+L1391:                     target.Reset(1000, 1000);
+L1392:                     Thread.Sleep(150);
+L1393:                     long offTaper = ScrollLogReader.MarkOffset();
+L1394:                     QaTargetSnapshot t0 = target.GetState();
+L1395:                     Stopwatch swTaper = Stopwatch.StartNew();
+L1396:                     for (int i = 0; i < 40; i++)
+L1397:                     {
+L1398:                         int raw = -(int)Math.Round(45.0 - (42.0 * i) / 39.0);
+L1399:                         if (raw > -3) raw = -3;
+L1400:                         mouse.WheelTick(raw);
+L1401:                         if (i + 1 < 40)
+L1402:                         {
+L1403:                             long targetMs = (long)(i + 1) * 10L;
+L1404:                             while (swTaper.ElapsedMilliseconds < targetMs)
+L1405:                             {
+L1406:                                 long rem = targetMs - swTaper.ElapsedMilliseconds;
+L1407:                                 if (rem > 2) Thread.Sleep((int)(rem - 1));
+L1408:                                 else Thread.SpinWait(64);
+L1409:                             }
+L1410:                         }
+L1411:                     }
+L1412:                     Thread.Sleep(1100);
+L1413:                     QaTargetSnapshot t1 = target.GetState();
+L1414:                     ScrollLogMetrics mTaper = ScrollLogReader.ReadSince(offTaper);
+L1415:                     S18LogExtras exTaper = S18LogExtras.ReadSince(offTaper);
+L1416:                     AssertInvariants("S18-HiResTaper", mTaper, true);
+L1417: 
+L1418:                     double taperMovePx = t1.ScrollTop - t0.ScrollTop;
+L1419:                     double taperDropPct = exTaper.TotalInUnits > 0.0
+L1420:                         ? (100.0 * exTaper.TotalDroppedUnits / exTaper.TotalInUnits)
+L1421:                         : 100.0;
+L1422: 
+L1423:                     r.Metrics["flickReleaseMode"] = mFlick.LastReleaseMode;
+L1424:                     r.Metrics["flickExitVel"] = mFlick.LastExitVel;
+L1425:                     r.Metrics["flickMaxAbsExitVel"] = mFlick.MaxAbsExitVel;
+L1426:                     r.Metrics["flickMovePx"] = flickMovePx;
+L1427:                     r.Metrics["flickGlidePx"] = flickGlidePx;
+L1428:                     r.Metrics["flickInUnits"] = exFlick.TotalInUnits;
+L1429:                     r.Metrics["flickDroppedUnits"] = exFlick.TotalDroppedUnits;
+L1430:                     r.Metrics["flickDroppedPct"] = flickDropPct;
+L1431:                     r.Metrics["taperMovePx"] = taperMovePx;
+L1432:                     r.Metrics["taperInUnits"] = exTaper.TotalInUnits;
+L1433:                     r.Metrics["taperDroppedUnits"] = exTaper.TotalDroppedUnits;
+L1434:                     r.Metrics["taperDroppedPct"] = taperDropPct;
+L1435:                     r.Metrics["taperRouteDroppedCount"] = exTaper.RouteDroppedCount;
+L1436:                     r.Metrics["taperReleaseMode"] = mTaper.LastReleaseMode;
+L1437: 
+L1438:                     if (mFlick.BallisticCount < 1 || !string.Equals(mFlick.LastReleaseMode, "ballistic", StringComparison.OrdinalIgnoreCase))
+L1439:                         throw new Exception(string.Format("S18(a) expected releaseMode=ballistic on fast flick; got last={0} all=[{1}] ballisticCount={2}",
+L1440:                             mFlick.LastReleaseMode, string.Join(",", mFlick.ReleaseModes.ToArray()), mFlick.BallisticCount));
+L1441:                     if (Math.Abs(mFlick.LastExitVel) < 1200.0)
+L1442:                         throw new Exception(string.Format(CultureInfo.InvariantCulture, "S18(a) expected |exitVel| >= 1200; got {0:0}", mFlick.LastExitVel));
+L1443:                     if (flickDropPct >= 15.0)
+L1444:                         throw new Exception(string.Format(CultureInfo.InvariantCulture, "S18(a) droppedPct too high: {0:0.0}% ({1:0.#}/{2:0.#})",
+L1445:                             flickDropPct, exFlick.TotalDroppedUnits, exFlick.TotalInUnits));
+L1446:                     if (flickGlidePx <= 30.0)
+L1447:                         throw new Exception(string.Format(CultureInfo.InvariantCulture, "S18(a) expected real inertia glide > 30px; got {0:0.#}px", flickGlidePx));
+L1448:                     if (taperMovePx <= 80.0)
+L1449:                         throw new Exception(string.Format(CultureInfo.InvariantCulture, "S18(b) hi-res taper barely moved: {0:0.#}px", taperMovePx));
+L1450:                     if (taperDropPct >= 15.0)
+
+========================================================================
+QaSuite4RealWorld.cs R7 [L440-460]
+========================================================================
+L440:                 if (!bridgeAlive)
+L441:                     throw new Exception("MmfWinBridge crashed or hung during int16 wrap anomaly!");
+L442:                 if (m.NanOrInfCount > 0)
+L443:                     throw new Exception("NaN/Infinity detected in scroll_debug.log during R7: count=" + m.NanOrInfCount);
+L444:                 if (m.TotalIoctlFail > 0)
+L445:                     throw new Exception("ioctlFail > 0 during R7: " + m.TotalIoctlFail);
+L446:                 if (m.StuckWarnCount > 0)
+L447:                     throw new Exception("STUCK_WARN > 0 during R7: " + string.Join(" | ", m.StuckLines.ToArray()));
+L448:                 if (m.ZeroInEventSessionCount > 0)
+L449:                     throw new Exception("inEvents=0 session during R7: " + m.ZeroInEventSessionCount);
+L450:                 if (m.InjectedInCount > 0)
+L451:                     throw new Exception("Expected inj=0 hardware events in R7, got inj=" + m.InjectedInCount);
+L452:                 if (m.MinRawSeen > -30000 || m.MaxRawSeen < 30000)
+L453:                     throw new Exception(string.Format("Expected extreme +/-32767 raw deltas at WH_MOUSE_LL, got [{0}..{1}]", m.MinRawSeen, m.MaxRawSeen));
+L454:                 if (m.TotalDroppedUnits >= 500000.0)
+L455:                     throw new Exception(string.Format(CultureInfo.InvariantCulture, "Runaway droppedUnits explosion: total={0:0.#} (maxSession={1:0.#})", m.TotalDroppedUnits, m.MaxDroppedUnits));
+L456:                 AssertInvariants("R7-Post", mAfter, true);
+L457:                 if (dYAfter <= 20.0)
+L458:                     throw new Exception(string.Format(CultureInfo.InvariantCulture, "Post-anomaly gentle scroll failed: dY={0:0.#}", dYAfter));
+L459:                 return string.Format(CultureInfo.InvariantCulture,
+L460:                     "Survived {0} ev raw=[{1}..{2}], droppedU={3:0.#} (max {4:0.#}), 0 NaN/crash/STUCK, postGentle dY={5:+0.#;-0.#}px",
