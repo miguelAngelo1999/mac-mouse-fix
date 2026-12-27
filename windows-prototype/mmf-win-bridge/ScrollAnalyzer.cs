@@ -125,14 +125,14 @@ namespace MmfWinBridge
 
         /// <summary>
         /// Soft-knee compression start and asymptotic ceiling for post-effSpeed
-        /// touchpad deltas. Below 900 units/event deltas pass through untouched
-        /// (preserving exact macOS 10 px slow/medium precision); above 900 they
-        /// compress smoothly toward 1600 units/event so Speed=High + SpeedScale=4
-        /// keeps genuine proportionality across 20..66.7 tps and stays in parity
-        /// with PtpScrollSession.MaxVel (110000 u/s) and MaxPendingY (22000).
+        /// touchpad deltas. Below 600 units/event deltas pass through untouched
+        /// (preserving exact macOS 10 px slow/medium precision); above 600 they
+        /// compress smoothly toward 1050 units/event (span 450) so Speed=High +
+        /// SpeedScale=4 keeps genuine proportionality across 20..66.7 tps and
+        /// keeps dropped units under 5% in parity with PtpScrollSession.MaxVel.
         /// </summary>
-        private const double PostScaleSoftKneeStart = 900.0;
-        public const double MaxPostScaleUnitsPerEvent = 1600.0;
+        private const double PostScaleSoftKneeStart = 600.0;
+        public const double MaxPostScaleUnitsPerEvent = 1050.0;
         private const double SwiftPostScaleSoftKneeStart = 4500.0;
         public const double SwiftMaxPostScaleUnitsPerEvent = 10000.0;
         private const double MinClampNotchScale = 0.05;

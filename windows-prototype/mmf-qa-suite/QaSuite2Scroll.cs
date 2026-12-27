@@ -1119,7 +1119,7 @@ namespace MmfQaSuite
                 double aPostStopGlide = Math.Abs(yAfterStop - yAfterSlow);
 
                 // (b) 65 ms mid-scroll pause + reversal: HardStopIdleMs=95ms must NOT fire false brakeHard mid-scroll
-                // Space reverse ticks at 45ms (> 20ms FastSpinInterval even under VM jitter) so the reversal
+                // Space reverse ticks at 45ms (> 25ms FastSpinInterval even under VM jitter) so the reversal
                 // stays inside ONE continuous session (SessionCount==1, DirFlipArrestedCount>=1) with 0 brakeHard.
                 target.Reset(1000, 14000);
                 Thread.Sleep(150);

@@ -972,7 +972,7 @@ kbd {
           <div class="row">
             <div class="label"><div class="t">Stop Momentum</div><div class="d">When drifting should halt</div></div>
             <div class="seg" id="segArrest">
-              <button data-v="Off">Off</button><button data-v="DirectionChange">On Reverse</button><button data-v="Deceleration">Hard Stop</button>
+              <button data-v="Off" title="Let momentum glide out naturally; never cut it short.">Off</button><button data-v="DirectionChange" title="Stop drifting the instant you flick the wheel the other way.">On Reverse</button><button data-v="Deceleration" title="Stop on direction reversal, and also brake a fast or free-spinning wheel when you decelerate or stop it abruptly.">Hard Stop</button>
             </div>
           </div>
           <div class="curve-grid">
@@ -1410,8 +1410,8 @@ kbd {
   var state = {
     config: {
       enabled: true, startWithWindows: false, darkMode: true,
-      defaultScrollMode: 'Ptp', ptpBackend: 'auto', smoothness: 'Regular', speed: 'System',
-      preciseScroll: false, trackpadSimulation: false, momentumArrest: 'Off',
+      defaultScrollMode: 'Ptp', ptpBackend: 'auto', smoothness: 'High', speed: 'Medium',
+      preciseScroll: true, trackpadSimulation: false, momentumArrest: 'DirectionChange',
       fastScrollEnabled: false, speedScale: 1.0, fastScrollBoost: 2.0,
       inertiaStrength: 1.0, invertScroll: false, invertDrag: false,
       disablePointerAccel: false, shiftWheelHorizontal: true,

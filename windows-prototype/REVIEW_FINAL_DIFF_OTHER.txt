@@ -1,0 +1,279 @@
+=== SECTION 1b: diff -u (-U3) vs 7c479439fe9bbeddbf5ca7b6729161a487a742ad : MmfWinBridge.cs + MmfSettingsApp.html + QaSuite2Scroll.cs ===
+
+--- a/windows-prototype/mmf-win-bridge/MmfWinBridge.cs
++++ b/windows-prototype/mmf-win-bridge/MmfWinBridge.cs
+@@ -1175,7 +1175,10 @@
+         // scroll-chord or drag (so the release becomes a no-op instead of a
+         // click), and the drag anchor / accumulated movement.
+         private static volatile bool _btnDown;
+-        private static int _btnWhichId;
++        // volatile: read lock-free on HookCallback (WH_MOUSE_LL) while OnRawWheelPacket
++        // and button handlers mutate it under _btnLock; volatile avoids a torn/stale
++        // read without adding blocking lock contention in the hook.
++        private static volatile int _btnWhichId;
+         private static ushort _btnWhichCid;
+         private static readonly object _btnLock = new object();
+         private static int _btnDownX, _btnDownY;
+@@ -1407,9 +1410,11 @@
+         // delayed echo cannot steal a stale queued real mouse tick.
+         private const double SwallowedWheelEchoMatchAgeSec = 0.120;
+         // On real-mouse pass-through (e.g. switching onto a Native window), drop
+-        // orphaned unmatched non-sentinel entries older than 60 ms so they can
+-        // never be stolen and dispatched by the Native window's WM_INPUT.
+-        private const double SwallowedWheelStaleOnPassThroughSec = 0.060;
++        // orphaned unmatched non-sentinel entries older than 80 ms so they can
++        // never be stolen and dispatched by the Native window's WM_INPUT. Kept at
++        // 80 ms (not 60) so a brief GC/UI stall in RawInputListener never evicts a
++        // still-valid queued hardware wheel/chord entry before WM_INPUT arrives.
++        private const double SwallowedWheelStaleOnPassThroughSec = 0.080;
+         private const double SwallowedWheelPruneAgeSec = 0.500;
+         private static readonly object _swallowedWheelLock = new object();
+         private static readonly List<SwallowedWheelEntry> _swallowedWheelQueue = new List<SwallowedWheelEntry>(SwallowedWheelMaxCap);
+@@ -1651,6 +1656,10 @@
+                         {
+                             SwallowedWheelEntry e = _swallowedWheelQueue[i];
+                             if (e.IsPassThroughSentinel) continue;
++                            // A zero-device PTP echo must never steal a queued hardware
++                            // button-chord or tilt-remap entry (that would wrongly
++                            // decrement _pendingChordWheelCount and drop a real gesture).
++                            if (e.IsButtonChord || e.IsTiltRemap) continue;
+                             if (e.FromHWheel == fromHWheel && e.RawDelta == rawDelta)
+                             {
+                                 double ageSec = (now - e.QpcTicks) * _swallowedWheelSecPerTick;
+@@ -2527,13 +2536,18 @@
+ 
+         private static void ExecuteStopScroll()
+         {
+-            if (_scroll != null) _scroll.StopNow();
+-            if (_smoothWheel != null) _smoothWheel.CancelPending();
++            PtpScrollSession scroll = _scroll;
++            if (scroll != null) scroll.StopNow();
++            SmoothWheelSession smoothWheel = _smoothWheel;
++            if (smoothWheel != null) smoothWheel.CancelPending();
+             CancelPanFling();
+-            if (_mediaFlywheel != null) _mediaFlywheel.StopFlywheel();
++            DragInertiaEngine mediaFlywheel = _mediaFlywheel;
++            if (mediaFlywheel != null) mediaFlywheel.StopFlywheel();
+             CancelRotateZoomFling(true);
+-            if (_ncInertia != null) _ncInertia.Cancel();
+-            _analyzer.Reset();
++            DragInertiaEngine ncInertia = _ncInertia;
++            if (ncInertia != null) ncInertia.Cancel();
++            ScrollAnalyzer analyzer = _analyzer;
++            if (analyzer != null) analyzer.Reset();
+             _lastSwSignX = 0;
+             _lastSwSignY = 0;
+         }
+@@ -7659,6 +7673,11 @@
+                         }
+                         _ptpSwitchForceReopen = false;
+                         target = _desiredPtpBackend;
++                        // Record the requested target up front so an early return in
++                        // SwitchPtpBackendLive (e.g. active cli-override) can never leave
++                        // _lastRequestedPtpBackend != _desiredPtpBackend and spin this loop
++                        // at 100% CPU. SwitchPtpBackendLive re-affirms this on success.
++                        _lastRequestedPtpBackend = target;
+                     }
+ 
+                     SwitchPtpBackendLive(target);
+
+--- a/windows-prototype/mmf-win-bridge/MmfSettingsApp.html
++++ b/windows-prototype/mmf-win-bridge/MmfSettingsApp.html
+@@ -972,7 +972,7 @@
+           <div class="row">
+             <div class="label"><div class="t">Stop Momentum</div><div class="d">When drifting should halt</div></div>
+             <div class="seg" id="segArrest">
+-              <button data-v="Off">Off</button><button data-v="DirectionChange">On Reverse</button><button data-v="Deceleration">Hard Stop</button>
++              <button data-v="Off" title="Let momentum glide out naturally; never cut it short.">Off</button><button data-v="DirectionChange" title="Stop drifting the instant you flick the wheel the other way.">On Reverse</button><button data-v="Deceleration" title="Stop on direction reversal, and also brake a fast or free-spinning wheel when you decelerate or stop it abruptly.">Hard Stop</button>
+             </div>
+           </div>
+           <div class="curve-grid">
+@@ -1410,8 +1410,8 @@
+   var state = {
+     config: {
+       enabled: true, startWithWindows: false, darkMode: true,
+-      defaultScrollMode: 'Ptp', ptpBackend: 'auto', smoothness: 'Regular', speed: 'System',
+-      preciseScroll: false, trackpadSimulation: false, momentumArrest: 'Off',
++      defaultScrollMode: 'Ptp', ptpBackend: 'auto', smoothness: 'High', speed: 'Medium',
++      preciseScroll: true, trackpadSimulation: false, momentumArrest: 'DirectionChange',
+       fastScrollEnabled: false, speedScale: 1.0, fastScrollBoost: 2.0,
+       inertiaStrength: 1.0, invertScroll: false, invertDrag: false,
+       disablePointerAccel: false, shiftWheelHorizontal: true,
+
+--- a/windows-prototype/mmf-qa-suite/QaSuite2Scroll.cs
++++ b/windows-prototype/mmf-qa-suite/QaSuite2Scroll.cs
+@@ -1119,7 +1119,7 @@
+                 double aPostStopGlide = Math.Abs(yAfterStop - yAfterSlow);
+ 
+                 // (b) 65 ms mid-scroll pause + reversal: HardStopIdleMs=95ms must NOT fire false brakeHard mid-scroll
+-                // Space reverse ticks at 45ms (> 20ms FastSpinInterval even under VM jitter) so the reversal
++                // Space reverse ticks at 45ms (> 25ms FastSpinInterval even under VM jitter) so the reversal
+                 // stays inside ONE continuous session (SessionCount==1, DirFlipArrestedCount>=1) with 0 brakeHard.
+                 target.Reset(1000, 14000);
+                 Thread.Sleep(150);
+
+
+=== SECTION 2: PtpScrollSession.cs ballistic-exit / clean-lift / needStopDwell / stopOsInertia-StopInertia block, real L<n> (post-edit) ===
+
+L2978:             // Guard: NEVER fire a ballistic fling on a session with zero real
+L2979:             // wheel events, or on a breakaway-primed tiny nudge session, so a
+L2980:             // lone or gentle raw=2 nudge settles cleanly.
+L2981:             if (ballisticRelease && countersSnapshotted && (snapRawN == 0 || (breakawayPrimed && (snapRawN <= 1 || (snapInUnits - breakawayBoostUnits) < PtpPanBreakawayUnits * 0.5))))
+L2982:             {
+L2983:                 ballisticRelease = false;
+L2984:                 releaseMode = "settle";
+L2985:             }
+L2986: 
+L2987:             if (ballisticRelease)
+L2988:             {
+L2989:                 double clampedFlingY = ClampVel(flingVelY);
+L2990:                 double clampedFlingX = ClampVel(flingVelX);
+L2991:                 double exitPosY = pos + clampedFlingY * exitDtSec;
+L2992:                 double exitPosX = posX + clampedFlingX * exitDtSec;
+L2993:                 if (exitPosY < PadMinY) exitPosY = PadMinY;
+L2994:                 else if (exitPosY > PadMaxY) exitPosY = PadMaxY;
+L2995:                 if (exitPosX < PadMinX) exitPosX = PadMinX;
+L2996:                 else if (exitPosX > PadMaxX) exitPosX = PadMaxX;
+L2997:                 int prevY = (int)Math.Round(pos);
+L2998:                 int prevX = (int)Math.Round(posX);
+L2999:                 int exY = (int)Math.Round(exitPosY);
+L3000:                 int exX = (int)Math.Round(exitPosX);
+L3001:                 int prevHidY = VhfPtpClient.ToHidY(prevY);
+L3002:                 int exHidY = VhfPtpClient.ToHidY(exY);
+L3003:                 int prevHidX = VhfPtpClient.ToHidX(prevX);
+L3004:                 int exHidX = VhfPtpClient.ToHidX(exX);
+L3005:                 // NEVER emit a dead dy==0 && dx==0 HID ballistic exit frame.
+L3006:                 if (exHidY != prevHidY || exHidX != prevHidX)
+L3007:                 {
+L3008:                     int ex1 = exX - FingerSepHimetric / 2;
+L3009:                     int ex2 = exX + FingerSepHimetric / 2;
+L3010:                     actualExitDy = exY - prevY;
+L3011:                     actualExitDx = exX - prevX;
+L3012:                     ptp.AdvanceScanTimeExact(lastScanDt);
+L3013:                     Submit(ex1, exY, ex2, exY, true);
+L3014:                     _outUnitsTotal += Math.Abs(actualExitDy) + Math.Abs(actualExitDx);
+L3015:                     ScrollDebugLog.NotifyOutputActivity(Math.Abs(actualExitDy) + Math.Abs(actualExitDx));
+L3016:                     WaitUsec(timer, exitSleepUsec);
+L3017:                     pos = exitPosY;
+L3018:                     posX = exitPosX;
+L3019:                     x1 = ex1;
+L3020:                     x2 = ex2;
+L3021:                     if (pos < posMin) posMin = pos;
+L3022:                     if (pos > posMax) posMax = pos;
+L3023:                     if (posX < posXMin) posXMin = posX;
+L3024:                     if (posX > posXMax) posXMax = posX;
+L3025:                     exitVel = Math.Abs(clampedFlingY) >= Math.Abs(clampedFlingX) ? clampedFlingY : clampedFlingX;
+L3026:                 }
+L3027:                 else
+L3028:                 {
+L3029:                     bool pinnedAtBoundary = pos <= ActiveMinY + 1 || pos >= ActiveMaxY - 1
+L3030:                         || posX <= ActiveMinX + 1 || posX >= ActiveMaxX - 1;
+L3031:                     releaseMode = forceLiftForEdgeWrap ? "edgeWrap" : ((edgeFrames > 0 || pinnedAtBoundary) ? "edgeStop" : "settle");
+L3032:                 }
+L3033:             }
+L3034: 
+L3035:             int liftY = (int)Math.Round(pos);
+L3036:             int liftX = (int)Math.Round(posX);
+L3037:             x1 = liftX - FingerSepHimetric / 2;
+L3038:             x2 = liftX + FingerSepHimetric / 2;
+L3039: 
+L3040:             // Zero-coast stationary dwell before TipUp when stopping explicitly
+L3041:             // (CancelPending / SettleWithoutMomentum / EndDirectFling) and contacts
+L3042:             // have already moved past the tap deadzone (motionFrames > 0).
+L3043:             bool suppressMomNow;
+L3044:             lock (_gate)
+L3045:             {
+L3046:                 suppressMomNow = _suppressReleaseMomentum;
+L3047:             }
+L3048:             bool needStopDwell = (suppressMomNow || releaseMode == "directFling")
+L3049:                 && !ballisticRelease
+L3050:                 && !forceLiftForClutch
+L3051:                 && !forceLiftForEdgeWrap
+L3052:                 && !_preemptRequested
+L3053:                 && !_stop
+L3054:                 && motionFrames > 0;
+L3055:             bool dwellInterrupted = false;
+L3056:             if (needStopDwell && _zeroHidFrames < StopDwellFrames)
+L3057:             {
+L3058:                 vel = 0.0;
+L3059:                 velX = 0.0;
+L3060:                 prevVel = 0.0;
+L3061:                 prevVelX = 0.0;
+L3062:                 int dwellTries = 0;
+L3063:                 while (!_stop && !_preemptRequested && _zeroHidFrames < StopDwellFrames && dwellTries < MaxStopDwellFrames)
+L3064:                 {
+L3065:                     bool resumeForNewInput;
+L3066:                     lock (_gate)
+L3067:                     {
+L3068:                         resumeForNewInput = !_suppressReleaseMomentum
+L3069:                             && (_lastInputTicks != liftDecisionInputTicks
+L3070:                                 || Math.Abs(_targetY) >= 1.0
+L3071:                                 || Math.Abs(_targetX) >= 1.0);
+L3072:                     }
+L3073:                     if (resumeForNewInput)
+L3074:                     {
+L3075:                         dwellInterrupted = true;
+L3076:                         break;
+L3077:                     }
+L3078:                     WaitUsec(timer, (long)(1000000.0 / FrameRateHz));
+L3079:                     if (_stop || _preemptRequested) break;
+L3080:                     lock (_gate)
+L3081:                     {
+L3082:                         resumeForNewInput = !_suppressReleaseMomentum
+L3083:                             && (_lastInputTicks != liftDecisionInputTicks
+L3084:                                 || Math.Abs(_targetY) >= 1.0
+L3085:                                 || Math.Abs(_targetX) >= 1.0);
+L3086:                     }
+L3087:                     if (resumeForNewInput)
+L3088:                     {
+L3089:                         dwellInterrupted = true;
+L3090:                         break;
+L3091:                     }
+L3092:                     ptp.AdvanceScanTimeExact(ScanStepUnits);
+L3093:                     bool okDwell = Submit(x1, liftY, x2, liftY, true);
+L3094:                     dwellTries++;
+L3095:                     lastScanDt = ScanStepUnits;
+L3096:                     exitDtSec = ScanStepUnits / 10000.0;
+L3097:                     exitSleepUsec = ScanStepUnits * 100L;
+L3098:                     if (!okDwell) break;
+L3099:                 }
+L3100:             }
+L3101: 
+L3102:             // Atomic final check: if we were NOT forced to lift for edge wrap
+L3103:             // or clutch and new wheel input arrived during the exit/hold wait,
+L3104:             // mark active so PumpLoop continues immediately with zero lost delta.
+L3105:             if (!forceLiftForEdgeWrap && !forceLiftForClutch)
+L3106:             {
+L3107:                 lock (_gate)
+L3108:                 {
+L3109:                     if (dwellInterrupted || (_lastInputTicks != liftDecisionInputTicks && (Math.Abs(_targetY) >= 1.0 || Math.Abs(_targetX) >= 1.0)))
+L3110:                     {
+L3111:                         _active = true;
+L3112:                     }
+L3113:                 }
+L3114:             }
+L3115: 
+L3116:             bool stopOsInertia;
+L3117:             lock (_gate)
+L3118:             {
+L3119:                 // During gesture preemption, only call StopInertia() on SyntheticPtpClient
+L3120:                 // (instant InjectTouchpadAction); skip the ~40 ms HID SendHidInertiaCatchTap
+L3121:                 // on VhfPtpClient/UsbipPtpClient so scroll-to-gesture transitions stay instant.
+L3122:                 // Never call StopInertia() from normal brakeHard lifts (brakeHard already
+L3123:                 // decays velocity to 0 and holds stationary frames before lifting).
+L3124:                 bool allowPreemptStop = (releaseMode == "preempt") && (ptp is SyntheticPtpClient);
+L3125:                 stopOsInertia = !dwellInterrupted
+L3126:                     && (allowPreemptStop
+L3127:                         || releaseMode == "directFling"
+L3128:                         || (_suppressReleaseMomentum && releaseMode != "preempt"));
+L3129:             }
+L3130:             ScrollDebugLog.LogLift(sid, releaseMode, preLiftY, liftY, actualExitDy, actualExitDx, lastScanDt, exitDtSec * 1000.0, exitVel);
+L3131:             ptp.AdvanceScanTimeExact(lastScanDt);
+L3132:             Submit(x1, liftY, x2, liftY, false);
+L3133:             WaitUsec(timer, exitSleepUsec);
+L3134:             ptp.AdvanceScanTimeExact(lastScanDt);
+L3135:             SubmitEmpty();
+L3136:             if (stopOsInertia)
+L3137:             {
+L3138:                 try { ptp.StopInertia(); } catch { }
+L3139:             }

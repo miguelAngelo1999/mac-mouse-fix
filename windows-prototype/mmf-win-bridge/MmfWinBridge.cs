@@ -1175,7 +1175,10 @@ namespace MmfWinBridge
         // scroll-chord or drag (so the release becomes a no-op instead of a
         // click), and the drag anchor / accumulated movement.
         private static volatile bool _btnDown;
-        private static int _btnWhichId;
+        // volatile: read lock-free on HookCallback (WH_MOUSE_LL) while OnRawWheelPacket
+        // and button handlers mutate it under _btnLock; volatile avoids a torn/stale
+        // read without adding blocking lock contention in the hook.
+        private static volatile int _btnWhichId;
         private static ushort _btnWhichCid;
         private static readonly object _btnLock = new object();
         private static int _btnDownX, _btnDownY;
@@ -1407,9 +1410,11 @@ namespace MmfWinBridge
         // delayed echo cannot steal a stale queued real mouse tick.
         private const double SwallowedWheelEchoMatchAgeSec = 0.120;
         // On real-mouse pass-through (e.g. switching onto a Native window), drop
-        // orphaned unmatched non-sentinel entries older than 60 ms so they can
-        // never be stolen and dispatched by the Native window's WM_INPUT.
-        private const double SwallowedWheelStaleOnPassThroughSec = 0.060;
+        // orphaned unmatched non-sentinel entries older than 80 ms so they can
+        // never be stolen and dispatched by the Native window's WM_INPUT. Kept at
+        // 80 ms (not 60) so a brief GC/UI stall in RawInputListener never evicts a
+        // still-valid queued hardware wheel/chord entry before WM_INPUT arrives.
+        private const double SwallowedWheelStaleOnPassThroughSec = 0.080;
         private const double SwallowedWheelPruneAgeSec = 0.500;
         private static readonly object _swallowedWheelLock = new object();
         private static readonly List<SwallowedWheelEntry> _swallowedWheelQueue = new List<SwallowedWheelEntry>(SwallowedWheelMaxCap);
@@ -1651,6 +1656,10 @@ namespace MmfWinBridge
                         {
                             SwallowedWheelEntry e = _swallowedWheelQueue[i];
                             if (e.IsPassThroughSentinel) continue;
+                            // A zero-device PTP echo must never steal a queued hardware
+                            // button-chord or tilt-remap entry (that would wrongly
+                            // decrement _pendingChordWheelCount and drop a real gesture).
+                            if (e.IsButtonChord || e.IsTiltRemap) continue;
                             if (e.FromHWheel == fromHWheel && e.RawDelta == rawDelta)
                             {
                                 double ageSec = (now - e.QpcTicks) * _swallowedWheelSecPerTick;
@@ -2527,13 +2536,18 @@ namespace MmfWinBridge
 
         private static void ExecuteStopScroll()
         {
-            if (_scroll != null) _scroll.StopNow();
-            if (_smoothWheel != null) _smoothWheel.CancelPending();
+            PtpScrollSession scroll = _scroll;
+            if (scroll != null) scroll.StopNow();
+            SmoothWheelSession smoothWheel = _smoothWheel;
+            if (smoothWheel != null) smoothWheel.CancelPending();
             CancelPanFling();
-            if (_mediaFlywheel != null) _mediaFlywheel.StopFlywheel();
+            DragInertiaEngine mediaFlywheel = _mediaFlywheel;
+            if (mediaFlywheel != null) mediaFlywheel.StopFlywheel();
             CancelRotateZoomFling(true);
-            if (_ncInertia != null) _ncInertia.Cancel();
-            _analyzer.Reset();
+            DragInertiaEngine ncInertia = _ncInertia;
+            if (ncInertia != null) ncInertia.Cancel();
+            ScrollAnalyzer analyzer = _analyzer;
+            if (analyzer != null) analyzer.Reset();
             _lastSwSignX = 0;
             _lastSwSignY = 0;
         }
@@ -7659,6 +7673,11 @@ namespace MmfWinBridge
                         }
                         _ptpSwitchForceReopen = false;
                         target = _desiredPtpBackend;
+                        // Record the requested target up front so an early return in
+                        // SwitchPtpBackendLive (e.g. active cli-override) can never leave
+                        // _lastRequestedPtpBackend != _desiredPtpBackend and spin this loop
+                        // at 100% CPU. SwitchPtpBackendLive re-affirms this on success.
+                        _lastRequestedPtpBackend = target;
                     }
 
                     SwitchPtpBackendLive(target);

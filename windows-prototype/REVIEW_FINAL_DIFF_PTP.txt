@@ -1,0 +1,437 @@
+=== SECTION 1a: diff -u (-U2) vs 7c479439fe9bbeddbf5ca7b6729161a487a742ad : PtpScrollSession.cs + ScrollAnalyzer.cs ===
+
+--- a/windows-prototype/mmf-win-bridge/PtpScrollSession.cs
++++ b/windows-prototype/mmf-win-bridge/PtpScrollSession.cs
+@@ -39,10 +39,10 @@
+         private const int CenterX = 100000;
+         private const int CenterY = 100000;
+-        // Two fingers sit 12 mm apart on X (1200 himetric -> 192 HID counts @ 16 counts/mm,
+-        // comfortably above Windows' 10 mm minimum-separation aliasing threshold).
+-        private const int FingerSepHimetric = 1200;
++        // Two fingers sit 16 mm apart on X (1600 himetric -> 256 HID counts @ 16 counts/mm,
++        // a clean margin above Windows' 10 mm minimum-separation aliasing threshold).
++        private const int FingerSepHimetric = 1600;
+         // Fingers pan inside [25 mm .. 1975 mm] on both Y and X (staying well clear of
+         // Windows' 10-15 mm palm-rejection edge curtains on all four sides: with
+-        // FingerSepHimetric/2 = 600 = 6 mm, x1 >= 19 mm and x2 <= 1981 mm -> 19 mm palm margin).
++        // FingerSepHimetric/2 = 800 = 8 mm, x1 >= 17 mm and x2 <= 1983 mm -> 17 mm palm margin).
+         private const int PadMinY = 2500;
+         private const int PadMaxY = 197500;
+@@ -64,9 +64,9 @@
+         // If a spin ever exceeds ~4.2 s, ClutchStart re-touches near the opposite safe side
+         // (~181,350 himetric = ~4.53 s+).
+-        // Initial Y touchdowns balance > 1.31 m forward headroom (>3.28 s unbroken spin)
+-        // with > 613 mm immediate reverse headroom so quick human back-and-forth scrolls
+-        // never trigger mid-spin clutches.
+-        private const double StartBiasHiY = 135000.0;
+-        private const double StartBiasLoY = 65000.0;
++        // Initial Y touchdowns now match X: 171,350 himetric (~1.71 m) forward headroom
++        // plus 21,350 himetric (213.5 mm) immediate reverse headroom, eliminating the
++        // S14 mid-spin [CLUTCH] while keeping quick back-and-forth scrolls clutch-free.
++        private const double StartBiasHiY = 175000.0;
++        private const double StartBiasLoY = 25000.0;
+         private const double StartBiasHiX = 175000.0;
+         private const double StartBiasLoX = 25000.0;
+@@ -181,8 +181,9 @@
+         // fling speed: slow ticks (90 units) stay crisp, fast flicks scale up to
+         // a realistic human ceiling without saturating. ~625 units/frame @120 Hz.
+-        // Rebalanced to 110,000 u/s (1100 mm/s = 916.7 u/frame = 146.7 HID counts/frame
+-        // out of 32,000 @ 120 Hz) so Speed=High + SpeedScale=4 no longer saturates
+-        // and silently drops 52%-81% of user scroll input.
+-        private const double MaxVel = 110000.0;
++        // Rebalanced to 68,000 u/s (680 mm/s = 566.7 u/frame = 90.7 HID counts/frame
++        // out of 32,000 @ 120 Hz). Paired with the lower ScrollAnalyzer post-scale
++        // ceiling (1050 u/event), this keeps dropped units ~0% at both 50 tps and
++        // 66.7 tps while matching a realistic human fast-flick ceiling (~0.68 m/s).
++        private const double MaxVel = 68000.0;
+         // Smooth acceleration cap per 120 Hz frame (units/s): responsive ramp into
+         // fast flicks while leaving braking unclamped.
+@@ -258,5 +259,5 @@
+         // catch (fast spin followed by >= 2 noticeably slower ticks before stop)
+         // from a clean fast wheel flick that simply stops sending events.
+-        private const double FastSpinInterval = 0.025; // 25 ms EMA cadence threshold for fast spin
++        private const double FastSpinInterval = 0.060; // 60 ms EMA cadence threshold (~16.7 tps) so real notched human flicks (15-35 tps) arm _wasFastSpin
+         private const double FastSpinSingleTickMax = 0.062; // > 62 ms single gap = intentional coast-down
+         private const int FastSpinPeakTicks = 3; // >= 3 fast ticks before arming decel-arrest detection
+@@ -271,11 +272,12 @@
+         private const double PreBrakeDecayPerSec = 48.0;
+         private const double HardStopIdleMs = 95.0;    // 95 ms silence after decel arrest -> hard stop
+-        // Ballistic lift window for TrackpadSimulation=On: 70 ms sits well above
++        // Ballistic lift window for TrackpadSimulation=On: 90 ms sits well above
+         // 120/60/40 Hz spin cadences (8-25 ms) so continuous spins never split,
+-        // yet lifts promptly enough to preserve real exit velocity & rubber-band.
+-        private const double FastFlickLiftMs = 70.0;
++        // yet keeps a 25 ms (3-frame) safety margin above the 65 ms S16(b) pause
++        // and below HardStopIdleMs (95 ms) so Deceleration arrest still wins.
++        private const double FastFlickLiftMs = 90.0;
+         // Multi-tick high-res swipe early ballistic lift (when no slowing ticks
+         // have arrived) so tapered swipes do not drain to vel=0 over 190 ms.
+-        private const double HiResFlickLiftMs = 85.0;
++        private const double HiResFlickLiftMs = 90.0;
+         private const int HiResFlickMinEvents = 3;
+         private const double HiResFlickMinPeakVel = 1200.0;
+@@ -291,4 +293,9 @@
+         private const double BallisticRecentVelMult = 1.35;
+         private const double BallisticRecentVelMinFloor = 1200.0;
++        // C1 soft-knee on the ballistic exit velocity at lift ONLY: medium flicks
++        // (<= 14,000 u/s) pass 1:1, while a max 68,000 u/s flick compresses smoothly
++        // to ~20,968 u/s (< MaxBallisticExitVel 22,000 < DirectManipulation's ~25,000).
++        private const double BallisticExitSoftKnee = 14000.0;
++        private const double MaxBallisticExitVel = 22000.0;
+         private readonly long[] _recentInTicks = new long[RecentInputRingCap];
+         private readonly double[] _recentInDx = new double[RecentInputRingCap];
+@@ -304,4 +311,8 @@
+         private long _prevInputTicks;
+         private double _spinIntervalEma = 0.100;
++        // False until tick #2 of a fresh spin streak seeds _spinIntervalEma from a
++        // real inter-tick interval, so a multi-second idle gap is never stored as
++        // the EMA (which previously kept _wasFastSpin false for 14+ ticks).
++        private bool _spinEmaSeeded;
+         private bool _wasFastSpin;
+         private int _fastSpinTicks;
+@@ -467,33 +478,5 @@
+                 _healthy = true;
+                 _consecutiveIoFail = 0;
+-                _active = false;
+-                _targetX = 0.0;
+-                _targetY = 0.0;
+-                _directFlingActive = false;
+-                _directFlingEnded = false;
+-                _suppressReleaseMomentum = false;
+-                _panHoldActive = false;
+-                _panHoldLastActivityTicks = 0;
+-                _directFlingDx = 0.0;
+-                _directFlingDy = 0.0;
+-                _reverseX = false;
+-                _reverseY = false;
+-                _clutchPending = false;
+-                _clutchStartY = double.NaN;
+-                _clutchStartX = double.NaN;
+-                _clutchCarryVelY = 0.0;
+-                _clutchCarryVelX = 0.0;
+-                _clutchDecisionTicks = 0;
+-                _consecutiveClutches = 0;
+-                _lastClutchDirY = 0;
+-                _lastClutchDirX = 0;
+-                _prevInputTicks = 0;
+-                _spinIntervalEma = 0.100;
+-                _wasFastSpin = false;
+-                _fastSpinTicks = 0;
+-                _fastSpinPeaked = false;
+-                _decelArrestTicks = 0;
+-                _peakRecentVel = 0.0;
+-                ClearRecentInputAllLocked();
++                ResetGestureStateLocked();
+             }
+             if (transport != null && transport.IsConnected)
+@@ -528,8 +511,21 @@
+         {
+             if (_stop || _disposed) return; // disposed; never revive
++
++            // Live healthy session: never clobber an in-flight pump's _active /
++            // _targetX/Y / _panHoldActive state. A running pump that is healthy
++            // and not being preempted needs no recovery, so this is a true no-op.
++            Thread p = _pump;
++            if (_healthy && _started && p != null && p.IsAlive && !_preemptRequested)
++            {
++                return;
++            }
++
+             if (!_transportDetached)
+             {
+                 _preemptRequested = false;
+             }
++            // Unhealthy / torn-down recovery: stop and drain any in-flight pump
++            // before resetting state so we never race a live PumpLoop frame.
++            PreemptAndWaitIdle(300);
+             lock (_gate)
+             {
+@@ -538,26 +534,5 @@
+                 // Drop any stuck gesture state so the next real wheel event
+                 // starts a clean session instead of resuming a wedged one.
+-                _active = false;
+-                _targetX = 0.0;
+-                _targetY = 0.0;
+-                _directFlingActive = false;
+-                _directFlingEnded = false;
+-                _suppressReleaseMomentum = false;
+-                _panHoldActive = false;
+-                _panHoldLastActivityTicks = 0;
+-                _directFlingDx = 0.0;
+-                _directFlingDy = 0.0;
+-                _reverseX = false;
+-                _reverseY = false;
+-                _clutchPending = false;
+-                _clutchStartY = double.NaN;
+-                _clutchStartX = double.NaN;
+-                _clutchCarryVelY = 0.0;
+-                _clutchCarryVelX = 0.0;
+-                _clutchDecisionTicks = 0;
+-                _consecutiveClutches = 0;
+-                _lastClutchDirY = 0;
+-                _lastClutchDirX = 0;
+-                ClearRecentInputAllLocked();
++                ResetGestureStateLocked();
+             }
+             // Respawn the pump if a prior exception tore it down (_started is
+@@ -565,4 +540,5 @@
+             if (!_transportDetached)
+             {
++                _preemptRequested = false;
+                 EnsurePump();
+                 SignalWakeSafe();
+@@ -589,4 +565,11 @@
+                 _momentumArrest = cfg.MomentumArrest;
+                 _inertiaStrength = ClampInertia(cfg.InertiaStrength);
++                // Deceleration arrest state is meaningless outside Hard Stop mode:
++                // clear it on any switch away so a stale count never blocks the
++                // next flick's ballistic handoff in DirectionChange / Off.
++                if (_momentumArrest != MomentumArrestMode.Deceleration)
++                {
++                    _decelArrestTicks = 0;
++                }
+ 
+                 // Drag law per Smoothness preset (exact macOS DragCurve params).
+@@ -653,4 +636,43 @@
+ 
+         /// <summary>
++        /// Zero ALL gesture/spin/decel/clutch state so the next wheel event starts
++        /// a clean session. Caller MUST hold _gate. Shared by SetTransport, Reset,
++        /// and Rearm's unhealthy-recovery path so these never drift apart.
++        /// </summary>
++        private void ResetGestureStateLocked()
++        {
++            _active = false;
++            _targetX = 0.0;
++            _targetY = 0.0;
++            _directFlingActive = false;
++            _directFlingEnded = false;
++            _suppressReleaseMomentum = false;
++            _panHoldActive = false;
++            _panHoldLastActivityTicks = 0;
++            _directFlingDx = 0.0;
++            _directFlingDy = 0.0;
++            _reverseX = false;
++            _reverseY = false;
++            _clutchPending = false;
++            _clutchStartY = double.NaN;
++            _clutchStartX = double.NaN;
++            _clutchCarryVelY = 0.0;
++            _clutchCarryVelX = 0.0;
++            _clutchDecisionTicks = 0;
++            _consecutiveClutches = 0;
++            _lastClutchDirY = 0;
++            _lastClutchDirX = 0;
++            _prevInputTicks = 0;
++            _spinIntervalEma = 0.100;
++            _spinEmaSeeded = false;
++            _wasFastSpin = false;
++            _fastSpinTicks = 0;
++            _fastSpinPeaked = false;
++            _decelArrestTicks = 0;
++            _peakRecentVel = 0.0;
++            ClearRecentInputAllLocked();
++        }
++
++        /// <summary>
+         /// Reset live gesture state without tearing down the pump: drops any
+         /// pending pan target, stale reversal flags, and fast-spin tracking so
+@@ -661,32 +683,5 @@
+             lock (_gate)
+             {
+-                _targetX = 0.0;
+-                _targetY = 0.0;
+-                _directFlingActive = false;
+-                _directFlingEnded = false;
+-                _suppressReleaseMomentum = false;
+-                _panHoldActive = false;
+-                _panHoldLastActivityTicks = 0;
+-                _directFlingDx = 0.0;
+-                _directFlingDy = 0.0;
+-                _reverseX = false;
+-                _reverseY = false;
+-                _clutchPending = false;
+-                _clutchStartY = double.NaN;
+-                _clutchStartX = double.NaN;
+-                _clutchCarryVelY = 0.0;
+-                _clutchCarryVelX = 0.0;
+-                _clutchDecisionTicks = 0;
+-                _consecutiveClutches = 0;
+-                _lastClutchDirY = 0;
+-                _lastClutchDirX = 0;
+-                _prevInputTicks = 0;
+-                _spinIntervalEma = 0.100;
+-                _wasFastSpin = false;
+-                _fastSpinTicks = 0;
+-                _fastSpinPeaked = false;
+-                _decelArrestTicks = 0;
+-                _peakRecentVel = 0.0;
+-                ClearRecentInputAllLocked();
++                ResetGestureStateLocked();
+             }
+         }
+@@ -901,4 +896,5 @@
+                     _fastSpinPeaked = false;
+                     _decelArrestTicks = 0;
++                    _spinEmaSeeded = false;
+                     _peakRecentVel = 0.0;
+                 }
+@@ -929,9 +925,27 @@
+                     if (directionChanged || interval >= DecelArrestMaxInterval)
+                     {
+-                        _spinIntervalEma = interval;
++                        // Fresh streak start (direction flip or multi-second idle
++                        // gap): do NOT poison the EMA with the raw idle interval.
++                        // Defer seeding to tick #2 of the new streak instead.
++                        _spinEmaSeeded = false;
+                         _fastSpinTicks = 0;
+                         _fastSpinPeaked = false;
+                         _decelArrestTicks = 0;
+                     }
++                    else if (!_spinEmaSeeded)
++                    {
++                        // Tick #2 of a fresh streak: seed from the first real
++                        // inter-tick interval and immediately evaluate fast-spin.
++                        double seed = interval;
++                        if (seed < 0.005) seed = 0.005;
++                        else if (seed > DecelArrestMaxInterval) seed = DecelArrestMaxInterval;
++                        _spinIntervalEma = seed;
++                        _spinEmaSeeded = true;
++                        if (_spinIntervalEma < FastSpinInterval && interval < FastSpinResetInterval)
++                        {
++                            _fastSpinTicks++;
++                            if (_fastSpinTicks >= FastSpinPeakTicks) _fastSpinPeaked = true;
++                        }
++                    }
+                     else
+                     {
+@@ -944,5 +958,8 @@
+                             _decelArrestTicks = 0;
+                         }
+-                        _spinIntervalEma = _spinIntervalEma * 0.65 + interval * 0.35;
++                        double clamped = interval;
++                        if (clamped < 0.005) clamped = 0.005;
++                        else if (clamped > DecelArrestMaxInterval) clamped = DecelArrestMaxInterval;
++                        _spinIntervalEma = _spinIntervalEma * 0.65 + clamped * 0.35;
+                         if (_spinIntervalEma < FastSpinInterval && interval < FastSpinResetInterval)
+                         {
+@@ -951,5 +968,5 @@
+                         }
+                     }
+-                    _wasFastSpin = (_spinIntervalEma < FastSpinInterval) && (interval < FastSpinSingleTickMax);
++                    _wasFastSpin = _spinEmaSeeded && (_spinIntervalEma < FastSpinInterval) && (interval < FastSpinSingleTickMax);
+                 }
+                 _prevInputTicks = now;
+@@ -1167,7 +1184,11 @@
+             if (_disposed) return;
+             bool wasActive;
++            IPtpTransport ptp;
+             lock (_gate)
+             {
+                 wasActive = _active;
++                // Capture the transport under _gate so we never race SetTransport
++                // swapping _ptp out from under us between the lock and the queue.
++                ptp = _ptp;
+                 _panHoldActive = false;
+                 _panHoldLastActivityTicks = 0;
+@@ -1178,10 +1199,12 @@
+                 _directFlingDx = 0.0;
+                 _directFlingDy = 0.0;
+-                _suppressReleaseMomentum = true;
++                // Only suppress release momentum when we actually interrupted a
++                // live gesture. Suppressing on an idle StopNow would poison the
++                // very next flick (it would lift with no ballistic handoff).
++                _suppressReleaseMomentum = wasActive;
+             }
+             SignalWakeSafe();
+             if (!wasActive)
+             {
+-                IPtpTransport ptp = _ptp;
+                 if (ptp != null && ptp.IsConnected
+                     && Interlocked.CompareExchange(ref _stopInertiaQueued, 1, 0) == 0)
+@@ -2148,6 +2171,6 @@
+                     && (Math.Abs(vel) >= HiResFlickMinCurrentVel || Math.Abs(velX) >= HiResFlickMinCurrentVel)
+                     && idleMs >= HiResFlickLiftMs;
+-                bool fastFlickLiftReady = !panHoldActiveNow && simSnap && smoothSnap == SmoothnessPreset.High
+-                    && !decelArrestedSnap && decelTicksSnap == 0
++                bool fastFlickLiftReady = !panHoldActiveNow && simSnap && smoothSnap != SmoothnessPreset.Off
++                    && (arrest != MomentumArrestMode.Deceleration || (!decelArrestedSnap && decelTicksSnap == 0))
+                     && ((wasFastSpinSnap && idleMs >= FastFlickLiftMs) || hiResFlickReady);
+                 bool recent = panHoldActiveNow || ((idleMs < IdleLiftMs) && !hardStopReady && !fastFlickLiftReady && !(suppressMomSnap && idleMs >= 35.0));
+@@ -2531,5 +2554,5 @@
+                         else
+                         {
+-                            trackpadBallistic = _trackpadSimulation && _smoothness == SmoothnessPreset.High;
++                            trackpadBallistic = _trackpadSimulation && _smoothness != SmoothnessPreset.Off;
+                         }
+                         // Hard Stop (MomentumArrestMode.Deceleration): only arrest
+@@ -2544,5 +2567,6 @@
+                             && (Math.Abs(vel) >= HiResFlickMinCurrentVel || Math.Abs(velX) >= HiResFlickMinCurrentVel)
+                             && idleMs >= HiResFlickLiftMs;
+-                        bool fastFlickReadyNow = trackpadBallistic && !brakeHard && !decelPendingNow
++                        bool fastFlickReadyNow = trackpadBallistic
++                            && (_momentumArrest != MomentumArrestMode.Deceleration || (!brakeHard && !decelPendingNow))
+                             && ((fastSpinNow && idleMs >= FastFlickLiftMs) || hiResFlickNow);
+                         inertiaScale = _inertiaStrength;
+@@ -2765,6 +2789,6 @@
+                         if (trackpadBallistic)
+                         {
+-                            double eY = CapBallisticVelByRecentInput(preEdgeVelY * inertiaScale, edgeRecentVelY);
+-                            double eX = CapBallisticVelByRecentInput(preEdgeVelX * inertiaScale, edgeRecentVelX);
++                            double eY = SoftKneeBallisticExit(CapBallisticVelByRecentInput(preEdgeVelY * inertiaScale, edgeRecentVelY));
++                            double eX = SoftKneeBallisticExit(CapBallisticVelByRecentInput(preEdgeVelX * inertiaScale, edgeRecentVelX));
+                             if (Math.Abs(eY) > GlideMinEntryVel || Math.Abs(eX) > GlideMinEntryVel)
+                             {
+@@ -2811,6 +2835,6 @@
+                             double baseExitY = CompensateBallisticWaitVel(vel, balRecentVelY, idleMs);
+                             double baseExitX = CompensateBallisticWaitVel(velX, balRecentVelX, idleMs);
+-                            flingVelY = CapBallisticVelByRecentInput(baseExitY * inertiaScale, balRecentVelY);
+-                            flingVelX = CapBallisticVelByRecentInput(baseExitX * inertiaScale, balRecentVelX);
++                            flingVelY = SoftKneeBallisticExit(CapBallisticVelByRecentInput(baseExitY * inertiaScale, balRecentVelY));
++                            flingVelX = SoftKneeBallisticExit(CapBallisticVelByRecentInput(baseExitX * inertiaScale, balRecentVelX));
+                             ballisticRelease = true;
+                             releaseMode = "ballistic";
+@@ -3224,4 +3248,19 @@
+         }
+ 
++        // C1 soft-knee applied to the ballistic exit velocity at lift ONLY: speeds
++        // up to BallisticExitSoftKnee (14,000 u/s) pass through 1:1; above that
++        // they compress smoothly toward MaxBallisticExitVel (22,000 u/s) so a max
++        // 68,000 u/s flick exits at ~20,968 u/s, below DirectManipulation's runaway
++        // threshold, with no discontinuity in slope at the knee.
++        private static double SoftKneeBallisticExit(double v)
++        {
++            double mag = Math.Abs(v);
++            if (mag <= BallisticExitSoftKnee) return v;
++            double span = MaxBallisticExitVel - BallisticExitSoftKnee;
++            double excess = mag - BallisticExitSoftKnee;
++            double compressed = BallisticExitSoftKnee + span * (excess / (excess + span));
++            return v >= 0.0 ? compressed : -compressed;
++        }
++
+         private void ClearRecentInputAxisLocked(bool isHorizontal)
+         {
+
+--- a/windows-prototype/mmf-win-bridge/ScrollAnalyzer.cs
++++ b/windows-prototype/mmf-win-bridge/ScrollAnalyzer.cs
+@@ -126,12 +126,12 @@
+         /// <summary>
+         /// Soft-knee compression start and asymptotic ceiling for post-effSpeed
+-        /// touchpad deltas. Below 900 units/event deltas pass through untouched
+-        /// (preserving exact macOS 10 px slow/medium precision); above 900 they
+-        /// compress smoothly toward 1600 units/event so Speed=High + SpeedScale=4
+-        /// keeps genuine proportionality across 20..66.7 tps and stays in parity
+-        /// with PtpScrollSession.MaxVel (110000 u/s) and MaxPendingY (22000).
++        /// touchpad deltas. Below 600 units/event deltas pass through untouched
++        /// (preserving exact macOS 10 px slow/medium precision); above 600 they
++        /// compress smoothly toward 1050 units/event (span 450) so Speed=High +
++        /// SpeedScale=4 keeps genuine proportionality across 20..66.7 tps and
++        /// keeps dropped units under 5% in parity with PtpScrollSession.MaxVel.
+         /// </summary>
+-        private const double PostScaleSoftKneeStart = 900.0;
+-        public const double MaxPostScaleUnitsPerEvent = 1600.0;
++        private const double PostScaleSoftKneeStart = 600.0;
++        public const double MaxPostScaleUnitsPerEvent = 1050.0;
+         private const double SwiftPostScaleSoftKneeStart = 4500.0;
+         public const double SwiftMaxPostScaleUnitsPerEvent = 10000.0;
+
