@@ -1,0 +1,21 @@
+{
+  "version": "1.0.0-beta.1",
+  "channel": "beta",
+  "publishedAt": "",
+  "notes": "Beta channel feed for Mac Mouse Fix Windows builds.",
+  "releaseNotes": "Beta channel feed for Mac Mouse Fix Windows builds.",
+  "macOS": {
+    "version": "",
+    "url": "",
+    "sha256": "",
+    "size": 0
+  },
+  "windows": {
+    "version": "1.0.0-beta.1",
+    "url": "",
+    "sha256": "",
+    "size": 0,
+    "arm64Url": "",
+    "arm64Sha256": ""
+  }
+}

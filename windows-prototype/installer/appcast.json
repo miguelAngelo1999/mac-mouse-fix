@@ -1,0 +1,21 @@
+{
+  "version": "1.0.0",
+  "channel": "stable",
+  "publishedAt": "",
+  "notes": "Initial Windows release of Mac Mouse Fix with Precision Touchpad driver support, SmoothWheel fallback, auto-updater, and diagnostics.",
+  "releaseNotes": "Initial Windows release of Mac Mouse Fix with Precision Touchpad driver support, SmoothWheel fallback, auto-updater, and diagnostics.",
+  "macOS": {
+    "version": "",
+    "url": "",
+    "sha256": "",
+    "size": 0
+  },
+  "windows": {
+    "version": "1.0.0",
+    "url": "",
+    "sha256": "",
+    "size": 0,
+    "arm64Url": "",
+    "arm64Sha256": ""
+  }
+}

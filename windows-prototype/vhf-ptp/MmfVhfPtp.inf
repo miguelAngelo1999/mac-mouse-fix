@@ -1,0 +1,55 @@
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = HIDClass
+ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider    = %ManufacturerName%
+CatalogFile = MmfVhfPtp.cat
+DriverVer   = 12/20/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+MmfVhfPtp.sys = 1,,
+
+[Manufacturer]
+%ManufacturerName% = Standard,NTARM64,NTamd64
+
+[Standard.NTARM64]
+%MmfVhfPtp.DeviceDesc% = MmfVhfPtp_Device, Root\MmfVhfPtp
+
+[Standard.NTamd64]
+%MmfVhfPtp.DeviceDesc% = MmfVhfPtp_Device, Root\MmfVhfPtp
+
+[MmfVhfPtp_Device.NT]
+CopyFiles = Drivers_Dir
+
+[Drivers_Dir]
+MmfVhfPtp.sys
+
+[MmfVhfPtp_Device.NT.HW]
+AddReg = MmfVhfPtp_HW_AddReg
+
+[MmfVhfPtp_HW_AddReg]
+HKR,,"LowerFilters",0x00010008,"vhf"
+
+[MmfVhfPtp_Device.NT.Services]
+AddService = MmfVhfPtp,%SPSVCINST_ASSOCSERVICE%, MmfVhfPtp_Service_Inst
+
+[MmfVhfPtp_Service_Inst]
+DisplayName    = %MmfVhfPtp.SVCDESC%
+ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
+StartType      = 3               ; SERVICE_DEMAND_START
+ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
+ServiceBinary  = %13%\MmfVhfPtp.sys
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ManufacturerName       = "Mac Mouse Fix Contributors"
+DiskName               = "Mac Mouse Fix Virtual PTP Installation Disk"
+MmfVhfPtp.DeviceDesc   = "Mac Mouse Fix Virtual Precision Touchpad"
+MmfVhfPtp.SVCDESC      = "Mac Mouse Fix VHF PTP Service"

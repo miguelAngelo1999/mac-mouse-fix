@@ -1,0 +1,56 @@
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = HIDClass
+ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider    = %ManufacturerName%
+CatalogFile = MmfVhfMouse.cat
+DriverVer   = 12/25/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+MmfVhfMouse.sys = 1,,
+
+[Manufacturer]
+%ManufacturerName% = Standard,NTARM64,NTamd64
+
+[Standard.NTARM64]
+%MmfVhfMouse.DeviceDesc% = MmfVhfMouse_Device, Root\MmfVhfMouse
+
+[Standard.NTamd64]
+%MmfVhfMouse.DeviceDesc% = MmfVhfMouse_Device, Root\MmfVhfMouse
+
+[MmfVhfMouse_Device.NT]
+CopyFiles = Drivers_Dir
+
+[Drivers_Dir]
+MmfVhfMouse.sys
+
+[MmfVhfMouse_Device.NT.HW]
+AddReg = MmfVhfMouse_HW_AddReg
+
+[MmfVhfMouse_HW_AddReg]
+HKR,,"LowerFilters",0x00010008,"vhf"
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;WD)"
+
+[MmfVhfMouse_Device.NT.Services]
+AddService = MmfVhfMouse,%SPSVCINST_ASSOCSERVICE%, MmfVhfMouse_Service_Inst
+
+[MmfVhfMouse_Service_Inst]
+DisplayName    = %MmfVhfMouse.SVCDESC%
+ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
+StartType      = 3               ; SERVICE_DEMAND_START
+ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
+ServiceBinary  = %13%\MmfVhfMouse.sys
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ManufacturerName       = "Mac Mouse Fix Contributors"
+DiskName               = "Mac Mouse Fix Virtual Mouse Installation Disk"
+MmfVhfMouse.DeviceDesc = "Mac Mouse Fix Virtual Mouse"
+MmfVhfMouse.SVCDESC    = "Mac Mouse Fix VHF Virtual Mouse Service"

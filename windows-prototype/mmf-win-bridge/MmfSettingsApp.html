@@ -1,0 +1,3479 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mac Mouse Fix</title>
+<style>
+:root {
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-smooth: cubic-bezier(0.4, 0.0, 0.2, 1);
+  --radius-lg: 16px;
+  --radius-md: 11px;
+  --radius-sm: 8px;
+  --font: -apple-system, 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1c1c1e;
+  --bg-grad-a: #26262b;
+  --bg-grad-b: #19191c;
+  --card: rgba(44, 44, 48, 0.72);
+  --card-solid: #2c2c30;
+  --card-inner: rgba(255,255,255,0.04);
+  --hairline: rgba(255,255,255,0.09);
+  --hairline-strong: rgba(255,255,255,0.16);
+  --text: #f5f5f7;
+  --text-dim: #a1a1a8;
+  --text-faint: #6e6e76;
+  --accent: #0a84ff;
+  --accent-soft: rgba(10,132,255,0.16);
+  --green: #30d158;
+  --amber: #ffd60a;
+  --red: #ff453a;
+  --track: rgba(255,255,255,0.11);
+  --mouse-fill: #3a3a40;
+  --mouse-stroke: rgba(255,255,255,0.18);
+  --shadow: 0 10px 40px rgba(0,0,0,0.5);
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f0f0f3;
+  --bg-grad-a: #fafafc;
+  --bg-grad-b: #e8e8ee;
+  --card: rgba(255,255,255,0.78);
+  --card-solid: #ffffff;
+  --card-inner: rgba(0,0,0,0.025);
+  --hairline: rgba(0,0,0,0.09);
+  --hairline-strong: rgba(0,0,0,0.15);
+  --text: #1d1d1f;
+  --text-dim: #6e6e73;
+  --text-faint: #a1a1a6;
+  --accent: #007aff;
+  --accent-soft: rgba(0,122,255,0.12);
+  --green: #34c759;
+  --amber: #ff9f0a;
+  --red: #ff3b30;
+  --track: rgba(0,0,0,0.1);
+  --mouse-fill: #ffffff;
+  --mouse-stroke: rgba(0,0,0,0.18);
+  --shadow: 0 10px 40px rgba(0,0,0,0.12);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  font-family: var(--font);
+  background: linear-gradient(160deg, var(--bg-grad-a), var(--bg-grad-b));
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+  transition: background 0.5s var(--ease-smooth), color 0.3s var(--ease-smooth);
+}
+.app {
+  display: flex; flex-direction: column; height: 100vh;
+  /* Razor-sharp inner hairline so the frameless floating card reads crisply against
+     any desktop wallpaper. Dropped to transparent when the window is maximized. */
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  transition: box-shadow 0.2s var(--ease-smooth);
+}
+body.is-maximized .app { box-shadow: none; }
+/* ===== TOP BAR ===== */
+.topbar {
+  height: 56px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 10px 0 18px;
+  gap: 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--card);
+  backdrop-filter: blur(30px) saturate(1.5);
+  cursor: default;
+}
+.brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex-shrink: 0; }
+.brand-icon { width: 22px; height: 22px; border-radius: 50%; display: block; flex-shrink: 0; user-select: none; -webkit-user-drag: none; }
+.brand h1 { font-size: 14.5px; font-weight: 600; letter-spacing: -0.2px; white-space: nowrap; }
+.navwrap { flex: 1; min-width: 0; display: flex; justify-content: center; }
+.pillnav {
+  display: flex;
+  background: var(--card-inner);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+  position: relative;
+}
+.pillnav button {
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-dim);
+  background: transparent;
+  border: none;
+  padding: 6px 13px;
+  border-radius: 7px;
+  cursor: pointer;
+  position: relative;
+  z-index: 1;
+  transition: color 0.25s var(--ease-smooth);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pillnav button.active { color: var(--text); }
+.debug-nav-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+  display: none;
+  animation: debugDotPulse 1.6s ease-in-out infinite;
+}
+.debug-nav-dot.on { display: inline-block; }
+@keyframes debugDotPulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.85); } }
+.pill-glider {
+  position: absolute;
+  top: 3px; left: 3px;
+  height: calc(100% - 6px);
+  background: var(--card-solid);
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+  transition: transform 0.4s var(--ease-spring), width 0.4s var(--ease-spring);
+  z-index: 0;
+}
+.topright { display: flex; align-items: center; gap: 10px; min-width: 0; flex-shrink: 0; justify-content: flex-end; }
+.iconbtn {
+  width: 32px; height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--card-inner);
+  color: var(--text-dim);
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: all 0.2s var(--ease-smooth);
+}
+.iconbtn:hover { color: var(--text); border-color: var(--hairline-strong); transform: translateY(-1px); }
+.iconbtn svg { width: 16px; height: 16px; }
+/* ===== WINDOW CONTROLS ===== */
+.topbar-sep { width: 1px; height: 22px; background: var(--hairline-strong); flex-shrink: 0; margin: 0 2px; }
+.win-controls { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.win-btn {
+  width: 32px; height: 38px;
+  border: none; background: transparent;
+  color: var(--text-dim);
+  border-radius: 9px;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: background 0.15s var(--ease-smooth), color 0.15s var(--ease-smooth), transform 0.08s var(--ease-smooth);
+}
+.win-btn svg { width: 15px; height: 15px; display: block; }
+.win-btn svg path, .win-btn svg rect, .win-btn svg line { stroke: currentColor; stroke-width: 1.35; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.win-btn:active { transform: scale(0.94); }
+[data-theme="dark"] .win-btn:hover { background: rgba(255,255,255,0.08); color: #f3f4f6; }
+[data-theme="dark"] .win-btn.close:hover { background: rgba(232,17,35,0.92); color: #fff; }
+[data-theme="light"] .win-btn { color: #6b7280; }
+[data-theme="light"] .win-btn:hover { background: rgba(0,0,0,0.06); color: #111827; }
+[data-theme="light"] .win-btn.close:hover { background: rgba(232,17,35,0.92); color: #fff; }
+/* Maximize vs Restore icon swap driven by body.is-maximized */
+.win-btn .ico-restore { display: none; }
+body.is-maximized .win-btn .ico-max { display: none; }
+body.is-maximized .win-btn .ico-restore { display: block; }
+/* ===== TOGGLE SWITCH ===== */
+.toggle { position: relative; width: 42px; height: 25px; flex-shrink: 0; cursor: pointer; }
+.toggle input { opacity: 0; width: 0; height: 0; }
+.toggle .track {
+  position: absolute; inset: 0;
+  background: var(--track);
+  border-radius: 25px;
+  transition: background 0.3s var(--ease-smooth);
+}
+.toggle .knob {
+  position: absolute; top: 2px; left: 2px;
+  width: 21px; height: 21px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+  transition: transform 0.33s var(--ease-spring);
+}
+.toggle input:checked ~ .track { background: var(--green); }
+.toggle input:checked ~ .knob { transform: translateX(17px); }
+.toggle.sm { width: 38px; height: 22px; }
+.toggle.sm .knob { width: 18px; height: 18px; }
+.toggle.sm input:checked ~ .knob { transform: translateX(16px); }
+/* ===== CONTENT ===== */
+.content { flex: 1; overflow-y: auto; padding: 22px 26px 10px; }
+.content::-webkit-scrollbar { width: 11px; }
+.content::-webkit-scrollbar-thumb { background: var(--track); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+.content::-webkit-scrollbar-thumb:hover { background: var(--hairline-strong); background-clip: content-box; }
+.panel { display: none; max-width: 760px; margin: 0 auto; animation: fadein 0.4s var(--ease-smooth); }
+.panel.active { display: block; }
+@keyframes fadein { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+.card {
+  background: var(--card);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  padding: 6px 18px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow);
+}
+.card h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.6px; color: var(--text-faint); padding: 15px 0 7px; }
+.row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 13px 0;
+  border-top: 1px solid var(--hairline);
+  gap: 16px;
+}
+.row:first-child, .card h2 + .row { border-top: none; }
+.row .label { flex: 1; min-width: 0; }
+.row .label .t { font-weight: 500; font-size: 13.5px; }
+.row .label .d { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+.row.collapsing { max-height: 0; padding: 0; overflow: hidden; border: none; opacity: 0; transition: all 0.4s var(--ease-smooth); }
+.row.expanded { max-height: 90px; opacity: 1; transition: all 0.4s var(--ease-smooth); }
+/* ===== SEGMENTED CONTROL ===== */
+.seg { display: flex; background: var(--card-inner); border: 1px solid var(--hairline); border-radius: 8px; padding: 2px; }
+.seg button {
+  font-family: var(--font); font-size: 12px; font-weight: 550;
+  color: var(--text-dim); background: transparent; border: none;
+  padding: 5px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+  transition: all 0.22s var(--ease-smooth);
+}
+.seg button.active { background: var(--accent); color: #fff; box-shadow: 0 1px 4px var(--accent-soft); }
+/* ===== SELECT ===== */
+select {
+  font-family: var(--font); font-size: 12.5px; font-weight: 500;
+  color: var(--text); background-color: var(--card-inner);
+  color-scheme: inherit;
+  border: 1px solid var(--hairline); border-radius: 8px;
+  padding: 7px 30px 7px 12px; cursor: pointer; outline: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23888' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 11px center;
+  transition: border-color 0.2s;
+}
+select:hover { border-color: var(--hairline-strong); }
+select option, select optgroup {
+  background-color: var(--card-solid);
+  color: var(--text);
+}
+[data-theme="dark"] select option:checked,
+[data-theme="dark"] select option:hover {
+  background-color: #0a84ff;
+  color: #ffffff;
+}
+[data-theme="light"] select option:checked,
+[data-theme="light"] select option:hover {
+  background-color: #007aff;
+  color: #ffffff;
+}
+/* ===== SLIDER ===== */
+.slider-wrap { display: flex; align-items: center; gap: 12px; min-width: 240px; }
+.slider { flex: 1; -webkit-appearance: none; height: 4px; border-radius: 4px; background: var(--track); outline: none; }
+.slider::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 5px rgba(0,0,0,0.35); cursor: grab;
+  transition: transform 0.15s var(--ease-spring);
+}
+.slider::-webkit-slider-thumb:active { cursor: grabbing; transform: scale(1.18); }
+.slider-val { font-size: 12.5px; font-weight: 600; color: var(--accent); min-width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+/* ===== KBD ===== */
+kbd {
+  font-family: var(--font); font-size: 11px; font-weight: 600;
+  background: var(--card-solid); border: 1px solid var(--hairline-strong);
+  border-bottom-width: 2px; border-radius: 6px; padding: 3px 8px;
+  color: var(--text); box-shadow: 0 1px 0 var(--hairline);
+}
+.shortcut-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.shortcut-row .plus { color: var(--text-faint); font-size: 12px; }
+.shortcut-row .arrow { color: var(--text-faint); margin: 0 4px; }
+.mod-select { font-size: 11.5px; padding: 4px 24px 4px 9px; min-width: 96px; }
+.card-head-row { display: flex; align-items: center; justify-content: space-between; padding: 14px 0 6px; }
+.card-head-row h2 { padding: 0; }
+.mini-action-btn {
+  font-family: var(--font); font-size: 11.5px; font-weight: 550;
+  color: var(--accent); background: var(--accent-soft);
+  border: 1px solid rgba(10,132,255,0.28); border-radius: 7px;
+  padding: 4px 10px; cursor: pointer; transition: all 0.18s var(--ease-smooth);
+}
+.mini-action-btn:hover { filter: brightness(1.08); }
+.mini-action-btn.ghost { color: var(--text-dim); background: var(--card-inner); border-color: var(--hairline); }
+.mini-action-btn.ghost:hover { color: var(--text); border-color: var(--hairline-strong); }
+.mini-action-btn.danger:hover { color: var(--red); border-color: var(--red); background: rgba(255,69,58,0.1); }
+.btn-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 13px 15px;
+  background: var(--card-inner); border: 1px solid var(--hairline);
+  border-radius: var(--radius-md); margin-bottom: 10px;
+  transition: box-shadow 0.4s var(--ease-smooth), border-color 0.4s;
+}
+.btn-card-main { display: flex; align-items: flex-start; gap: 14px; width: 100%; }
+.btn-card.highlight { border-color: var(--green); box-shadow: 0 0 0 3px rgba(48,209,88,0.35); }
+.btn-card .bname-wrap { min-width: 118px; max-width: 140px; padding-top: 15px; flex-shrink: 0; }
+.btn-card .bname { font-weight: 600; font-size: 13px; line-height: 1.25; }
+.btn-card .bcid { font-size: 10.5px; color: var(--text-faint); font-variant-numeric: tabular-nums; margin-top: 3px; }
+.btn-card .dropdowns { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; }
+.btn-card .dd-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.btn-card .dd-group .dl { font-size: 10.5px; color: var(--text-faint); font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; }
+.btn-card select { width: 100%; font-size: 11.5px; padding: 6px 24px 6px 9px; }
+.drag-hint { font-size: 10.5px; color: var(--accent); margin-top: 2px; line-height: 1.25; min-height: 13px; }
+.more-trig-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.more-trig-btn {
+  font-family: var(--font); font-size: 11px; font-weight: 550;
+  color: var(--text-dim); background: transparent; border: none;
+  padding: 2px 6px; border-radius: 5px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.more-trig-btn:hover { color: var(--accent); background: var(--accent-soft); }
+.more-trig-badge {
+  font-size: 10px; font-weight: 700; color: #fff; background: var(--accent);
+  border-radius: 999px; padding: 0 5px; line-height: 15px;
+}
+.more-trig-drawer {
+  display: none; padding-top: 10px; margin-top: 2px;
+  border-top: 1px dashed var(--hairline);
+}
+.more-trig-drawer.open { display: block; }
+.more-trig-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 12px; }
+.sc-recorder {
+  display: flex; align-items: center; gap: 5px; margin-top: 3px;
+}
+.sc-pill {
+  flex: 1; font-family: var(--font); font-size: 11px; font-weight: 600;
+  color: var(--accent); background: var(--accent-soft);
+  border: 1px solid rgba(10,132,255,0.35); border-radius: 6px;
+  padding: 4px 8px; cursor: pointer; text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sc-pill.recording {
+  color: #fff; background: var(--accent); border-color: var(--accent);
+  animation: armedPulse 1.2s ease-in-out infinite;
+}
+.sc-clear {
+  width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--hairline);
+  background: transparent; color: var(--text-dim); cursor: pointer;
+  font-size: 12px; line-height: 1; flex-shrink: 0;
+}
+.sc-clear:hover { color: var(--red); border-color: var(--red); }
+.modtap-grid {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 14px;
+  padding: 8px 0 12px;
+}
+.modtap-grid.disabled { opacity: 0.45; pointer-events: none; }
+.mt-field { display: flex; flex-direction: column; gap: 4px; }
+.mt-field label { font-size: 11px; font-weight: 600; color: var(--text-dim); }
+.app-picker-row { display: flex; gap: 8px; align-items: center; padding: 0 0 12px; }
+.app-picker-row select { flex: 1; font-size: 12px; padding: 6px 26px 6px 10px; }
+.app-extra-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 14px; padding-top: 8px; border-top: 1px dashed var(--hairline);
+  font-size: 11.5px; color: var(--text-dim);
+}
+.app-dir-wrap { display: flex; align-items: center; gap: 8px; }
+.app-ov-drawer {
+  display: none; padding-top: 10px; border-top: 1px dashed var(--hairline);
+}
+.app-ov-drawer.open { display: block; }
+.app-ov-add { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.app-ov-add select { flex: 1; font-size: 11.5px; padding: 5px 24px 5px 9px; }
+.app-ov-item {
+  background: var(--card-solid); border: 1px solid var(--hairline);
+  border-radius: 8px; padding: 8px 10px; margin-bottom: 7px;
+}
+.app-ov-item-head {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;
+  font-weight: 600; font-size: 12px; color: var(--text);
+}
+.app-ov-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.app-ov-grid select { width: 100%; font-size: 11px; padding: 4px 20px 4px 7px; }
+.prof-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; }
+.prof-bar select { flex: 1; min-width: 150px; }
+.prof-prompt {
+  display: none; gap: 8px; align-items: center; padding: 8px 0 10px;
+}
+.prof-prompt.open { display: flex; }
+.prof-prompt input {
+  flex: 1; font-family: var(--font); font-size: 12.5px; color: var(--text);
+  background: var(--card-inner); border: 1px solid var(--accent); border-radius: 8px;
+  padding: 6px 10px; outline: none;
+}
+.prof-msg { font-size: 11.5px; color: var(--green); min-height: 16px; padding-bottom: 6px; }
+.prof-msg.err { color: var(--red); }
+.gaming-pill {
+  font-size: 11px; font-weight: 600; color: var(--amber);
+  background: rgba(255,214,10,0.14); border: 1px solid rgba(255,214,10,0.35);
+  border-radius: 999px; padding: 2px 9px; display: none;
+}
+.gaming-pill.on { display: inline-block; }
+/* ===== COLLAPSIBLE ===== */
+.collapse-head { display: flex; align-items: center; justify-content: space-between; cursor: pointer; padding: 16px 0; }
+.collapse-head .chev { transition: transform 0.35s var(--ease-spring); color: var(--text-dim); }
+.collapse-head.open .chev { transform: rotate(90deg); }
+.collapse-body { max-height: 0; overflow: hidden; transition: max-height 0.5s var(--ease-smooth); }
+.collapse-body.open { max-height: 1400px; }
+/* ===== SVG CURVES ===== */
+.curve-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 8px 0 16px; }
+.curve-box { background: var(--card-inner); border: 1px solid var(--hairline); border-radius: var(--radius-md); padding: 12px; }
+.curve-box .ctitle { font-size: 11.5px; font-weight: 600; color: var(--text-dim); margin-bottom: 8px; }
+.curve-box svg { width: 100%; height: 110px; display: block; }
+.curve-line { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; }
+.curve-fill { opacity: 0.9; }
+.curve-grid-line { stroke: var(--hairline); stroke-width: 1; }
+/* ===== SCROLL TEST ===== */
+.test-area { height: 150px; overflow-y: auto; background: var(--card-inner); border: 1px solid var(--hairline); border-radius: var(--radius-md); padding: 10px; margin: 4px 0 16px; }
+.test-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.test-card { background: var(--card-solid); border: 1px solid var(--hairline); border-radius: var(--radius-sm); padding: 14px 12px; font-size: 12px; color: var(--text-dim); }
+.test-area::-webkit-scrollbar { width: 9px; }
+.test-area::-webkit-scrollbar-thumb { background: var(--track); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+/* ===== BUTTONS HERO ===== */
+.hero { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: center; padding: 20px 4px; }
+.mouse-diagram { display: flex; justify-content: center; }
+.mouse-diagram svg { width: 160px; height: auto; }
+.mz { cursor: pointer; transition: fill 0.25s var(--ease-smooth), opacity 0.25s; fill: var(--mouse-fill); stroke: var(--mouse-stroke); stroke-width: 1.5; }
+.mz:hover { fill: var(--accent-soft); }
+.mz.active { fill: var(--accent); }
+.mz.pulse { animation: zonePulse 0.7s var(--ease-smooth); }
+@keyframes zonePulse { 0% { fill: var(--accent); } 60% { fill: var(--green); } 100% { fill: var(--mouse-fill); } }
+.mouse-outline { fill: var(--mouse-fill); stroke: var(--mouse-stroke); stroke-width: 1.8; }
+/* Plain, non-interactive left/right-click shell split: subtle fill, no hover glow. */
+.mouse-shell-btn { fill: var(--card-inner); stroke: none; pointer-events: none; }
+.mouse-shell-seam { stroke: var(--mouse-stroke); stroke-width: 1; opacity: 0.55; pointer-events: none; }
+/* Tilt chevrons track their sibling hit-pad's hover/active glow but never swallow hits. */
+.mz-chevron { fill: none; stroke: var(--text-dim); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; transition: stroke 0.25s var(--ease-smooth); }
+.mz:hover + .mz-chevron { stroke: var(--accent); }
+.mz.active + .mz-chevron, .mz.pulse + .mz-chevron { stroke: var(--accent); }
+.mz-label { font-size: 8.5px; fill: var(--text-faint); font-family: var(--font); pointer-events: none; }
+.mz-caption { font-size: 9px; font-weight: 600; fill: var(--accent); font-family: var(--font); pointer-events: none; opacity: 0; transition: opacity 0.2s var(--ease-smooth); }
+/* ===== DROPZONE ===== */
+.dropzone {
+  border: 2px dashed var(--hairline-strong); border-radius: var(--radius-md);
+  padding: 26px 18px; text-align: center; cursor: pointer;
+  transition: all 0.3s var(--ease-smooth); background: var(--card-inner);
+}
+.dropzone:hover { border-color: var(--accent); background: var(--accent-soft); }
+.dropzone.armed { border-color: var(--accent); background: var(--accent-soft); animation: armedPulse 1.5s ease-in-out infinite; }
+@keyframes armedPulse { 0%,100% { border-color: var(--accent); } 50% { border-color: var(--green); } }
+.dropzone .plus-circle { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; margin: 0 auto 10px; font-size: 24px; font-weight: 300; transition: transform 0.3s var(--ease-spring); }
+.dropzone:hover .plus-circle { transform: scale(1.1) rotate(90deg); }
+.dropzone .dz-title { font-weight: 600; font-size: 13.5px; }
+.dropzone .dz-sub { font-size: 12px; color: var(--text-dim); margin-top: 4px; }
+.dz-flash { font-size: 12.5px; font-weight: 600; color: var(--green); margin-top: 8px; min-height: 16px; transition: opacity 0.3s; }
+.linkbtn { background: none; border: none; color: var(--accent); font-family: var(--font); font-size: 12px; font-weight: 500; cursor: pointer; padding: 10px 0 2px; }
+.linkbtn:hover { text-decoration: underline; }
+.note { font-size: 11.5px; color: var(--text-dim); margin-top: 8px; line-height: 1.4; }
+.note.note-active { color: var(--green); font-weight: 550; }
+.note.note-asleep { color: var(--amber); font-weight: 550; }
+/* ===== BUTTON LIST CARDS ===== */
+.presets-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0 12px; }
+.presets-label { font-size: 11px; font-weight: 600; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.4px; margin-right: 2px; }
+.preset-pill {
+  font-family: var(--font); font-size: 12px; font-weight: 550;
+  color: var(--accent); background: var(--accent-soft);
+  border: 1px solid rgba(10,132,255,0.28); border-radius: 999px;
+  padding: 5px 12px; cursor: pointer;
+  transition: transform 0.15s var(--ease-spring), filter 0.2s, background 0.2s;
+}
+.preset-pill:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.preset-pill:active { transform: scale(0.97); }
+.preset-flash { font-size: 11.5px; font-weight: 600; color: var(--green); margin-left: auto; opacity: 0; transition: opacity 0.25s; }
+.preset-flash.show { opacity: 1; }
+.del-btn { width: 26px; height: 26px; margin-top: 14px; border-radius: 7px; border: 1px solid var(--hairline); background: transparent; color: var(--text-faint); cursor: pointer; flex-shrink: 0; transition: all 0.2s; display:flex;align-items:center;justify-content:center; }
+.del-btn:hover { color: var(--red); border-color: var(--red); background: rgba(255,69,58,0.1); }
+/* ===== APPS ===== */
+.app-card {
+  display: flex; flex-direction: column; gap: 10px; padding: 13px 15px;
+  background: var(--card-inner); border: 1px solid var(--hairline);
+  border-radius: var(--radius-md); margin-bottom: 10px;
+}
+.app-card-top { display: flex; align-items: center; gap: 10px; }
+.app-card-top .bname { font-weight: 600; font-size: 13.5px; min-width: 120px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-card-top .del-btn { margin-top: 0; }
+.app-overrides {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px;
+  padding-top: 8px; border-top: 1px solid var(--hairline);
+  font-size: 12px; color: var(--text-dim);
+}
+.app-opt { display: flex; align-items: center; gap: 7px; }
+.app-speed-wrap { display: flex; align-items: center; gap: 7px; }
+.app-speed-wrap .slider { width: 88px; }
+.app-speed-wrap .slider-val { min-width: 38px; font-size: 11.5px; }
+.app-speed-wrap.disabled { opacity: 0.4; pointer-events: none; }
+.app-card.is-disabled .app-card-top .bname { color: var(--text-faint); text-decoration: line-through; }
+.app-card.is-disabled .seg, .app-card.is-disabled .app-opt.dim-when-off { opacity: 0.4; pointer-events: none; }
+.addapp-bar { display: flex; gap: 10px; padding: 14px 0; align-items: center; }
+.addapp-bar input { flex: 1; font-family: var(--font); font-size: 12.5px; color: var(--text); background: var(--card-inner); border: 1px solid var(--hairline); border-radius: 8px; padding: 8px 12px; outline: none; }
+.addapp-bar input:focus { border-color: var(--accent); }
+.btn-primary { font-family: var(--font); font-size: 12.5px; font-weight: 600; color: #fff; background: var(--accent); border: none; border-radius: 8px; padding: 8px 16px; cursor: pointer; transition: transform 0.15s var(--ease-spring), filter 0.2s; }
+.btn-primary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.btn-ghost { font-family: var(--font); font-size: 12.5px; font-weight: 550; color: var(--text); background: var(--card-inner); border: 1px solid var(--hairline); border-radius: 8px; padding: 8px 16px; cursor: pointer; transition: all 0.2s; }
+.btn-ghost:hover { border-color: var(--hairline-strong); }
+.btn-ghost.danger:hover { color: var(--red); border-color: var(--red); }
+/* ===== STATUS ===== */
+.status-card { display: flex; align-items: center; gap: 11px; padding: 13px 0; }
+.status-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.status-dot.green { background: var(--green); box-shadow: 0 0 8px var(--green); }
+.status-dot.amber { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+.status-text { font-size: 13px; font-weight: 500; }
+/* ===== FOOTER ===== */
+.footer { height: 40px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 22px; border-top: 1px solid var(--hairline); background: var(--card); font-size: 12px; color: var(--text-dim); }
+.footer .saved { display: flex; align-items: center; gap: 7px; }
+.footer .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); transition: background 0.3s, box-shadow 0.3s; }
+.footer .live-dot.live { background: var(--green); box-shadow: 0 0 6px var(--green); }
+.empty { text-align: center; color: var(--text-faint); font-size: 12.5px; padding: 24px 0; }
+/* ===== LIVE INPUT DEBUG TAB ===== */
+#panel-debug { max-width: 840px; }
+.dbg-status-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1.15fr;
+  gap: 10px;
+  padding: 12px 0 14px;
+}
+.dbg-stat-box {
+  background: var(--card-inner);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  min-width: 0;
+}
+.dbg-stat-k {
+  font-size: 10.5px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.5px; color: var(--text-faint); margin-bottom: 5px;
+}
+.dbg-stat-v {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 12.5px; font-weight: 600; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dbg-stat-sub {
+  font-size: 11px; color: var(--text-dim); margin-top: 4px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dbg-pill-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--text-faint); }
+.dbg-pill-dot.green { background: var(--green); box-shadow: 0 0 7px var(--green); }
+.dbg-pill-dot.amber { background: var(--amber); box-shadow: 0 0 7px var(--amber); }
+.dbg-counters {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 2px;
+}
+.dbg-cnt { display: flex; flex-direction: column; }
+.dbg-cnt .n { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); line-height: 1.2; }
+.dbg-cnt .l { font-size: 10px; color: var(--text-faint); }
+.dbg-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 12px 0 10px;
+}
+.dbg-cap-btn {
+  font-family: var(--font); font-size: 12px; font-weight: 600;
+  border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid var(--hairline); background: var(--card-inner); color: var(--text-dim);
+  transition: all 0.2s var(--ease-smooth);
+}
+.dbg-cap-btn.live {
+  background: rgba(48, 209, 88, 0.14);
+  border-color: rgba(48, 209, 88, 0.45);
+  color: var(--green);
+}
+[data-theme="light"] .dbg-cap-btn.live {
+  background: rgba(52, 199, 89, 0.14);
+  border-color: rgba(52, 199, 89, 0.45);
+  color: #1c8c3a;
+}
+.dbg-cap-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.dbg-cap-btn.live .dbg-cap-dot { animation: debugDotPulse 1.4s ease-in-out infinite; }
+.dbg-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.dbg-mini-btn {
+  font-family: var(--font); font-size: 11.5px; font-weight: 550;
+  color: var(--text-dim); background: var(--card-inner);
+  border: 1px solid var(--hairline); border-radius: 7px;
+  padding: 5px 10px; cursor: pointer;
+  transition: all 0.18s var(--ease-smooth);
+}
+.dbg-mini-btn:hover { color: var(--text); border-color: var(--hairline-strong); }
+.dbg-mini-btn.accent { color: var(--accent); border-color: rgba(10,132,255,0.32); background: var(--accent-soft); }
+.dbg-mini-btn.accent:hover { filter: brightness(1.08); }
+.dbg-table-wrap {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--card-inner);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+.dbg-scroll {
+  height: 332px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.dbg-scroll::-webkit-scrollbar { width: 9px; }
+.dbg-scroll::-webkit-scrollbar-thumb { background: var(--track); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+.dbg-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-family: 'Cascadia Mono', 'SF Mono', 'Consolas', monospace;
+  font-size: 11.2px;
+  user-select: text;
+}
+.dbg-table thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--card-solid);
+  color: var(--text-faint);
+  font-family: var(--font);
+  font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.45px;
+  text-align: left;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+.dbg-table tbody td {
+  padding: 5.5px 8px;
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: middle;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dbg-table tbody tr:last-child td { border-bottom: none; }
+.dbg-table tbody tr:hover td { background: rgba(128,128,140,0.08); }
+.dbg-c-time { width: 96px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.dbg-c-src { width: 78px; color: var(--text-dim); font-family: var(--font); font-size: 11px; font-weight: 550; }
+.dbg-c-raw { width: 27%; color: var(--text); }
+.dbg-c-arr { width: 20px; text-align: center; color: var(--text-faint); padding-left: 0 !important; padding-right: 0 !important; }
+.dbg-c-mod { width: 33%; color: var(--text); font-weight: 550; }
+.dbg-c-tag { width: 108px; text-align: right; }
+.dbg-badge {
+  display: inline-block;
+  font-family: var(--font);
+  font-size: 9.8px; font-weight: 700; letter-spacing: 0.3px;
+  padding: 2px 7px; border-radius: 999px;
+  border: 1px solid transparent;
+  vertical-align: middle;
+}
+.b-diverted { color: #30d158; background: rgba(48,209,88,0.14); border-color: rgba(48,209,88,0.32); }
+.b-ptp { color: #0a84ff; background: rgba(10,132,255,0.15); border-color: rgba(10,132,255,0.32); }
+.b-sw { color: #64d2ff; background: rgba(100,210,255,0.14); border-color: rgba(100,210,255,0.32); }
+.b-chord { color: #bf5af2; background: rgba(191,90,242,0.15); border-color: rgba(191,90,242,0.32); }
+.b-pass { color: var(--text-dim); background: rgba(142,142,147,0.14); border-color: rgba(142,142,147,0.28); }
+.b-swallow { color: #ffd60a; background: rgba(255,214,10,0.14); border-color: rgba(255,214,10,0.32); }
+.b-wake { color: #30d158; background: rgba(48,209,88,0.18); border-color: rgba(48,209,88,0.42); }
+.b-sleep { color: #ff9f0a; background: rgba(255,159,10,0.15); border-color: rgba(255,159,10,0.35); }
+.b-warn { color: #ff453a; background: rgba(255,69,58,0.16); border-color: rgba(255,69,58,0.38); }
+[data-theme="light"] .b-diverted, [data-theme="light"] .b-wake { color: #198038; }
+[data-theme="light"] .b-ptp { color: #0060df; }
+[data-theme="light"] .b-sw { color: #0077a8; }
+[data-theme="light"] .b-chord { color: #8930b8; }
+[data-theme="light"] .b-swallow { color: #9a6700; }
+[data-theme="light"] .b-sleep { color: #b25e00; }
+[data-theme="light"] .b-warn { color: #c92a2a; }
+.dbg-empty { text-align: center; color: var(--text-faint); font-family: var(--font); font-size: 12px; padding: 48px 16px; }
+/* ===== SHIPPING CARDS (UPDATES, DRIVER, TELEMETRY) ===== */
+.ship-head-meta { display: flex; align-items: center; gap: 7px; }
+.ship-pill {
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--text-dim); background: var(--card-inner);
+  border: 1px solid var(--hairline); border-radius: 999px;
+  padding: 2px 9px;
+}
+.ship-badge {
+  font-size: 10.5px; font-weight: 650; letter-spacing: 0.2px;
+  border-radius: 999px; padding: 2px 9px;
+  border: 1px solid var(--hairline); color: var(--text-dim); background: var(--card-inner);
+}
+.ship-badge.is-ok { color: var(--green); background: rgba(48,209,88,0.14); border-color: rgba(48,209,88,0.34); }
+.ship-badge.is-info { color: var(--accent); background: var(--accent-soft); border-color: rgba(10,132,255,0.34); }
+.ship-badge.is-warn { color: var(--amber); background: rgba(255,214,10,0.14); border-color: rgba(255,214,10,0.34); }
+.ship-badge.is-err { color: var(--red); background: rgba(255,69,58,0.14); border-color: rgba(255,69,58,0.36); }
+[data-theme="light"] .ship-badge.is-ok { color: #198038; }
+[data-theme="light"] .ship-badge.is-warn { color: #9a6700; }
+.upd-status-box {
+  padding: 12px 0; border-top: 1px solid var(--hairline);
+  display: flex; flex-direction: column; gap: 9px;
+}
+.upd-status-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.upd-status-msg { font-size: 12.5px; color: var(--text); font-weight: 500; }
+.upd-last-checked { font-size: 11px; color: var(--text-faint); }
+.upd-progress-wrap { display: none; flex-direction: column; gap: 5px; }
+.upd-progress-wrap.show { display: flex; }
+.upd-progress-track { height: 6px; border-radius: 999px; background: var(--track); overflow: hidden; }
+.upd-progress-fill { height: 100%; width: 0%; border-radius: 999px; background: var(--accent); transition: width 0.2s var(--ease-smooth); }
+.upd-progress-pct { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.upd-notes-box {
+  display: none; background: var(--card-inner); border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm); padding: 10px 12px;
+}
+.upd-notes-box.show { display: block; }
+.upd-notes-title { font-size: 11.5px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+.upd-notes-text { font-size: 12px; color: var(--text-dim); white-space: pre-wrap; max-height: 110px; overflow-y: auto; user-select: text; }
+.upd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ship-details {
+  border-top: 1px solid var(--hairline); padding: 10px 0 12px;
+}
+.ship-details summary {
+  font-size: 12px; font-weight: 550; color: var(--text-dim); cursor: pointer;
+  list-style: none; display: flex; align-items: center; gap: 6px;
+}
+.ship-details summary::-webkit-details-marker { display: none; }
+.ship-details summary::before { content: "▸"; font-size: 11px; color: var(--text-faint); transition: transform 0.2s; display: inline-block; }
+.ship-details[open] summary::before { transform: rotate(90deg); }
+.ship-details summary:hover { color: var(--text); }
+.ship-details-body { padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.ship-url-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ship-url-row input {
+  flex: 1; min-width: 220px; font-family: var(--font); font-size: 12px; color: var(--text);
+  background: var(--card-inner); border: 1px solid var(--hairline); border-radius: 8px;
+  padding: 7px 10px; outline: none; user-select: text;
+}
+.ship-url-row input:focus { border-color: var(--accent); }
+.ship-feedback { font-size: 11.5px; color: var(--green); min-height: 0; line-height: 1.4; }
+.ship-feedback.err { color: var(--red); }
+.ship-feedback:empty { display: none; }
+.drv-pills-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+  padding: 6px 0 12px;
+}
+.drv-pill-box {
+  background: var(--card-inner); border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm); padding: 8px 10px; min-width: 0;
+}
+.drv-pill-k { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.45px; color: var(--text-faint); margin-bottom: 4px; }
+.drv-pill-v {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 600; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.drv-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--text-faint); }
+.drv-dot.green { background: var(--green); box-shadow: 0 0 6px var(--green); }
+.drv-dot.amber { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+.drv-dot.blue { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.drv-guide-box {
+  background: var(--card-inner); border: 1px solid var(--hairline);
+  border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 12px;
+  display: flex; flex-direction: column; gap: 9px;
+}
+.drv-guide-box.is-ready { border-color: rgba(48,209,88,0.34); background: rgba(48,209,88,0.06); }
+.drv-guide-box.is-info { border-color: rgba(10,132,255,0.30); }
+.drv-guide-title { font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 7px; }
+.drv-guide-desc { font-size: 12px; color: var(--text-dim); line-height: 1.45; }
+.drv-guide-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.drv-confirm-box {
+  display: none; background: var(--card-solid); border: 1px solid var(--amber);
+  border-radius: var(--radius-sm); padding: 10px 12px;
+  flex-direction: column; gap: 8px;
+}
+.drv-confirm-box.show { display: flex; }
+.drv-confirm-text { font-size: 12px; color: var(--text); line-height: 1.45; }
+.drv-steps { margin: 4px 0 0 18px; font-size: 12px; color: var(--text-dim); line-height: 1.55; }
+.drv-steps li { margin-bottom: 4px; }
+.drv-optional-box {
+  margin-top: 10px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.drv-optional-hdr { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.45px; color: var(--text-faint); }
+.drv-opt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--card-inner);
+  border: 1px solid var(--hairline);
+}
+.drv-opt-info { min-width: 0; flex: 1; }
+.drv-opt-title { font-size: 12px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.drv-opt-desc { font-size: 11px; color: var(--text-dim); line-height: 1.38; margin-top: 2px; }
+.drv-opt-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.drv-opt-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--track);
+  color: var(--text-dim);
+}
+.drv-opt-badge.ok { background: rgba(48,209,88,0.16); color: var(--green); }
+[data-theme="light"] .drv-opt-badge.ok { color: #198038; }
+.drv-opt-badge.active { background: rgba(10,132,255,0.18); color: var(--accent); }
+.drv-opt-badge.muted { background: var(--track); color: var(--text-faint); }
+.tel-uuid-wrap { display: flex; align-items: center; gap: 8px; }
+.tel-uuid-pill {
+  font-family: 'Cascadia Mono', 'SF Mono', 'Consolas', monospace;
+  font-size: 11px; color: var(--text-dim); background: var(--card-inner);
+  border: 1px solid var(--hairline); border-radius: 7px;
+  padding: 4px 9px; user-select: text;
+}
+.diag-result-box {
+  display: none; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--card-inner); border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm); padding: 9px 11px; margin-bottom: 10px;
+}
+.diag-result-box.show { display: flex; }
+.diag-result-box.err { border-color: rgba(255,69,58,0.4); }
+.diag-result-text { font-size: 11.5px; color: var(--text-dim); min-width: 0; word-break: break-all; user-select: text; }
+.diag-result-text strong { color: var(--text); }
+.tel-stats-line { font-size: 11px; color: var(--text-faint); }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <!-- TOP BAR -->
+  <div class="topbar">
+    <div class="brand">
+      <img class="brand-icon" width="22" height="22" alt="" src="data:image/png;base64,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" />
+      <h1>Mac Mouse Fix</h1>
+    </div>
+    <div class="navwrap">
+      <div class="pillnav" id="pillnav">
+        <div class="pill-glider" id="pillGlider"></div>
+        <button class="active" data-tab="scrolling">Scrolling</button>
+        <button data-tab="buttons">Buttons</button>
+        <button data-tab="apps">Apps</button>
+        <button data-tab="general">General</button>
+        <button data-tab="debug" id="tabDebugBtn">Debug<span class="debug-nav-dot" id="debugNavDot"></span></button>
+      </div>
+    </div>
+    <div class="topright">
+      <span class="gaming-pill" id="gamingPill">Gaming: Paused</span>
+      <button class="iconbtn" id="themeBtn" aria-label="Toggle appearance" title="Toggle appearance">
+        <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+      </button>
+      <label class="toggle" title="Master enable">
+        <input type="checkbox" id="masterEnable">
+        <span class="track"></span><span class="knob"></span>
+      </label>
+      <div class="topbar-sep"></div>
+      <div class="win-controls">
+        <button class="win-btn" id="btnWinMin" aria-label="Minimize" title="Minimize">
+          <svg viewBox="0 0 15 15"><line x1="3" y1="7.5" x2="12" y2="7.5"/></svg>
+        </button>
+        <button class="win-btn" id="btnWinMax" aria-label="Maximize" title="Maximize">
+          <svg class="ico-max" viewBox="0 0 15 15"><rect x="3" y="3" width="9" height="9" rx="1.5"/></svg>
+          <svg class="ico-restore" viewBox="0 0 15 15"><rect x="3" y="5" width="7" height="7" rx="1.3"/><path d="M5.4 5V3.8A1.3 1.3 0 0 1 6.7 2.5H11a1.3 1.3 0 0 1 1.3 1.3v4.3A1.3 1.3 0 0 1 11 9.4h-1"/></svg>
+        </button>
+        <button class="win-btn close" id="btnWinClose" aria-label="Close to tray" title="Close to tray">
+          <svg viewBox="0 0 15 15"><line x1="3.5" y1="3.5" x2="11.5" y2="11.5"/><line x1="11.5" y1="3.5" x2="3.5" y2="11.5"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONTENT -->
+  <div class="content">
+
+    <!-- SCROLLING -->
+    <div class="panel active" id="panel-scrolling">
+      <div class="card">
+        <h2>Scrolling</h2>
+        <div class="row">
+          <div class="label"><div class="t">Enable Smooth Scrolling</div><div class="d">Turn off to bypass scroll processing while keeping button remaps active</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togEnableScroll" aria-label="Enable Smooth Scrolling"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Smoothness</div><div class="d">How gently scrolling glides to a stop</div></div>
+          <div class="seg" id="segSmoothness">
+            <button data-v="Off">Off</button><button data-v="Regular">Regular</button><button data-v="High">High</button>
+          </div>
+        </div>
+        <div class="row collapsing" id="rowBounce">
+          <div class="label"><div class="t">Trackpad Bounce &amp; Glide</div><div class="d">Rubber-band feel at page edges</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togTrackpad" aria-label="Trackpad Bounce and Glide"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Reverse Direction</div><div class="d">Flip the way content moves when you scroll</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togInvert" aria-label="Reverse Direction"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Natural Drag Direction</div><div class="d">Invert Click &amp; Drag gestures (4-Way Gestures, Virtual Desktops, Pan)</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togInvertDrag" aria-label="Natural Drag Direction"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Speed</div><div class="d">How far each scroll moves the page</div></div>
+          <div class="seg" id="segSpeed">
+            <button data-v="System">System</button><button data-v="Low">Low</button><button data-v="Medium">Medium</button><button data-v="High">High</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Precise Mode</div><div class="d">Fine 10 px precision on slow wheel ticks; fast flicks accelerate smoothly to full speed</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togPrecise" aria-label="Precise Mode"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Lock Pointer During Drag</div><div class="d">Freeze cursor in place during pan, 4-way, volume/brightness, and rotate/zoom drags</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togLockPointer" aria-label="Lock Pointer During Drag"><span class="track"></span><span class="knob"></span></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head-row">
+          <h2>Keyboard Shortcuts</h2>
+          <button class="mini-action-btn ghost" id="restoreModsBtn" type="button">Restore Default Modifiers</button>
+        </div>
+        <div class="row">
+          <div class="shortcut-row">
+            <select class="mod-select" id="selModHoriz" aria-label="Horizontal scroll modifier">
+              <option value="1">Shift</option><option value="2">Ctrl</option><option value="4">Alt</option><option value="3">Ctrl+Shift</option><option value="6">Ctrl+Alt</option><option value="5">Alt+Shift</option><option value="8">Win</option><option value="0">None</option>
+            </select>
+            <span class="plus">+</span><span>Scroll</span><span class="arrow">→</span><span class="t">Horizontal Scroll</span>
+          </div>
+          <label class="toggle sm"><input type="checkbox" id="togShift" aria-label="Horizontal Scroll"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="row">
+          <div class="shortcut-row">
+            <select class="mod-select" id="selModZoom" aria-label="Zoom scroll modifier">
+              <option value="2">Ctrl</option><option value="1">Shift</option><option value="4">Alt</option><option value="3">Ctrl+Shift</option><option value="6">Ctrl+Alt</option><option value="5">Alt+Shift</option><option value="8">Win</option><option value="0">None</option>
+            </select>
+            <span class="plus">+</span><span>Scroll</span><span class="arrow">→</span><span class="t">Zoom</span>
+          </div>
+          <label class="toggle sm"><input type="checkbox" id="togCtrl" aria-label="Zoom"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="row">
+          <div class="shortcut-row">
+            <select class="mod-select" id="selModPrecise" aria-label="Precise scroll modifier">
+              <option value="4">Alt</option><option value="1">Shift</option><option value="2">Ctrl</option><option value="3">Ctrl+Shift</option><option value="6">Ctrl+Alt</option><option value="5">Alt+Shift</option><option value="8">Win</option><option value="0">None</option>
+            </select>
+            <span class="plus">+</span><span>Scroll</span><span class="arrow">→</span><span class="t">Precise Scroll</span>
+          </div>
+          <label class="toggle sm"><input type="checkbox" id="togAlt" aria-label="Precise Scroll"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="row">
+          <div class="shortcut-row">
+            <select class="mod-select" id="selModSwift" aria-label="Swift scroll modifier">
+              <option value="3">Ctrl+Shift</option><option value="1">Shift</option><option value="2">Ctrl</option><option value="4">Alt</option><option value="6">Ctrl+Alt</option><option value="5">Alt+Shift</option><option value="8">Win</option><option value="0">None</option>
+            </select>
+            <span class="plus">+</span><span>Scroll</span><span class="arrow">→</span><span class="t">Swift Scroll</span>
+          </div>
+          <label class="toggle sm"><input type="checkbox" id="togSwift" aria-label="Swift Scroll"><span class="track"></span><span class="knob"></span></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="collapse-head" id="physHead">
+          <h2 style="padding:0;">Fine-Tune Physics &amp; Curves</h2>
+          <svg class="chev" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 3l4 4-4 4"/></svg>
+        </div>
+        <div class="collapse-body" id="physBody">
+          <div class="row">
+            <div class="label"><div class="t">Speed Multiplier</div></div>
+            <div class="slider-wrap"><input type="range" class="slider" id="slSpeedScale" min="0.25" max="4" step="0.05"><span class="slider-val" id="valSpeedScale">1.00×</span></div>
+          </div>
+          <div class="row">
+            <div class="label"><div class="t">Fast-Scroll Boost</div><div class="d">Speeds up when you scroll quickly</div></div>
+            <div style="display:flex;align-items:center;gap:14px;">
+              <div class="slider-wrap" style="min-width:170px;"><input type="range" class="slider" id="slFastBoost" min="1" max="4" step="0.05"><span class="slider-val" id="valFastBoost">2.00×</span></div>
+              <label class="toggle sm"><input type="checkbox" id="togFast"><span class="track"></span><span class="knob"></span></label>
+            </div>
+          </div>
+          <div class="row">
+            <div class="label"><div class="t">Momentum Glide</div><div class="d">How long scrolling keeps drifting</div></div>
+            <div class="slider-wrap"><input type="range" class="slider" id="slInertia" min="0.25" max="2.5" step="0.05"><span class="slider-val" id="valInertia">1.00×</span></div>
+          </div>
+          <div class="row">
+            <div class="label"><div class="t">Stop Momentum</div><div class="d">When drifting should halt</div></div>
+            <div class="seg" id="segArrest">
+              <button data-v="Off">Off</button><button data-v="DirectionChange">On Reverse</button><button data-v="Deceleration">Hard Stop</button>
+            </div>
+          </div>
+          <div class="curve-grid">
+            <div class="curve-box"><div class="ctitle">Acceleration</div><svg id="curveAccel" viewBox="0 0 200 110" preserveAspectRatio="none"></svg></div>
+            <div class="curve-box"><div class="ctitle">Momentum Glide</div><svg id="curveDecay" viewBox="0 0 200 110" preserveAspectRatio="none"></svg></div>
+          </div>
+          <div class="label" style="margin-bottom:6px;"><div class="t" style="font-size:12px;">Scroll Test Area</div></div>
+          <div class="test-area"><div class="test-grid" id="testGrid"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BUTTONS -->
+    <div class="panel" id="panel-buttons">
+      <div class="card">
+        <div class="hero">
+          <div class="mouse-diagram">
+            <svg viewBox="0 0 120 196">
+              <path class="mouse-outline" d="M60 6 C30 6 18 30 18 70 L18 130 C18 162 36 174 60 174 C84 174 102 162 102 130 L102 70 C102 30 90 6 60 6 Z"/>
+              <!-- Subtle, NON-interactive left/right-click shell split (no data-zone, no hover glow). -->
+              <path class="mouse-shell-btn" d="M60 6 C30 6 18 30 18 70 L58 70 L58 7 C58.7 6.3 59.3 6 60 6 Z"/>
+              <path class="mouse-shell-btn" d="M60 6 C90 6 102 30 102 70 L62 70 L62 7 C61.3 6.3 60.7 6 60 6 Z"/>
+              <line class="mouse-shell-seam" x1="60" y1="7" x2="60" y2="70"/>
+              <!-- Scroll wheel (Middle Click). -->
+              <rect class="mz" data-zone="3" x="52" y="20" width="16" height="44" rx="8"><title>Middle Click</title></rect>
+              <!-- Wheel Tilt Left: rounded hit-pad + left chevron, just LEFT of the wheel. -->
+              <rect class="mz" data-zone="6" x="37" y="30" width="12" height="24" rx="6"><title>Tilt Wheel Left</title></rect>
+              <path class="mz-chevron" d="M45 37 L41 42 L45 47"/>
+              <!-- Wheel Tilt Right: rounded hit-pad + right chevron, just RIGHT of the wheel. -->
+              <rect class="mz" data-zone="7" x="71" y="30" width="12" height="24" rx="6"><title>Tilt Wheel Right</title></rect>
+              <path class="mz-chevron" d="M75 37 L79 42 L75 47"/>
+              <!-- Side buttons, right-handed orientation: Forward on top (front), Back below (rear). -->
+              <ellipse class="mz" data-zone="5" cx="26" cy="96" rx="9" ry="15"><title>Forward Button</title></ellipse>
+              <ellipse class="mz" data-zone="4" cx="26" cy="128" rx="9" ry="15"><title>Back Button</title></ellipse>
+              <!-- Thumb / Gesture button: subtle pill on the lower-left thumb edge. -->
+              <rect class="mz" data-zone="8" x="44" y="142" width="32" height="18" rx="9"><title>Thumb / Gesture Button</title></rect>
+              <text class="mz-label" x="60" y="16" text-anchor="middle">Middle</text>
+              <text class="mz-label" x="60" y="155" text-anchor="middle">Thumb</text>
+              <text class="mz-caption" id="mzCaption" x="60" y="190" text-anchor="middle"></text>
+            </svg>
+          </div>
+          <div class="capture-side">
+            <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Capture a Button">
+              <div class="plus-circle">+</div>
+              <div class="dz-title" id="dzTitle">Capture a Button</div>
+              <div class="dz-sub" id="dzSub">Click, then press any extra mouse button</div>
+              <div class="dz-flash" id="dzFlash"></div>
+            </div>
+            <button class="linkbtn" id="scanBtn">Scan for Extra Logitech Buttons</button>
+            <div class="note" id="logiNote" style="display:none;"></div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Your Buttons</h2>
+        <div class="presets-bar">
+          <span class="presets-label">Presets</span>
+          <button class="preset-pill" id="preset3Btn" type="button">Apply 3-Button Preset</button>
+          <button class="preset-pill" id="preset5Btn" type="button">Apply 5-Button Preset</button>
+          <span class="preset-flash" id="presetFlash"></span>
+        </div>
+        <div id="buttonList" style="padding:2px 0 14px;"></div>
+      </div>
+      <div class="card">
+        <h2>Button Options &amp; ModTap Layer</h2>
+        <div class="row">
+          <div class="label"><div class="t">Enable Button Remaps</div><div class="d">Turn off to pass mouse buttons through natively while keeping smooth scrolling</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togEnableButtons" aria-label="Enable Button Remaps"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Right-Click Drag</div><div class="d">Allow holding Right-Click (Button 2) to drag gestures while preserving normal context menus</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togRightClickDrag" aria-label="Right-Click Drag"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Click &amp; Hold Delay</div><div class="d">How long a button must be held before triggering its Hold action</div></div>
+          <div class="slider-wrap"><input type="range" class="slider" id="slClickHoldMs" min="150" max="800" step="10"><span class="slider-val" id="valClickHoldMs">250 ms</span></div>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">ModTap Primary-Button Layer</div><div class="d">Hold the trigger button to turn Left-Click and Right-Click into extra shortcut actions</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togModTap" aria-label="Enable ModTap Layer"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="modtap-grid" id="modTapGrid">
+          <div class="mt-field">
+            <label for="selModTapBtn">Trigger Button</label>
+            <select id="selModTapBtn">
+              <option value="8">Thumb / Gesture Button (8)</option>
+              <option value="4">Back Button (4)</option>
+              <option value="5">Forward Button (5)</option>
+              <option value="3">Middle Click (3)</option>
+              <option value="2">Right Click (2)</option>
+            </select>
+          </div>
+          <div class="mt-field">
+            <label for="slModTapMs">Hold Threshold (<span id="valModTapMs">180 ms</span>)</label>
+            <input type="range" class="slider" id="slModTapMs" min="80" max="500" step="10" style="margin-top:8px;">
+          </div>
+          <div class="mt-field">
+            <label for="selModTapLeft">Hold + Left-Click Action</label>
+            <select id="selModTapLeft"></select>
+          </div>
+          <div class="mt-field">
+            <label for="selModTapRight">Hold + Right-Click Action</label>
+            <select id="selModTapRight"></select>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- APPS -->
+    <div class="panel" id="panel-apps">
+      <div class="card">
+        <h2>Per-App Scrolling</h2>
+        <div class="addapp-bar">
+          <input type="text" id="appInput" aria-label="App process name" placeholder="App process name, e.g. chrome.exe">
+          <button class="btn-primary" id="addAppBtn">Add App</button>
+        </div>
+        <div class="app-picker-row">
+          <select id="runningAppsSelect" aria-label="Pick a running app">
+            <option value="">Pick a running app…</option>
+          </select>
+          <button class="mini-action-btn ghost" id="refreshAppsBtn" type="button">Refresh</button>
+        </div>
+        <div id="appList" style="padding-bottom:12px;"></div>
+      </div>
+    </div>
+
+    <!-- GENERAL -->
+    <div class="panel" id="panel-general">
+      <div class="card">
+        <h2>General</h2>
+        <div class="row">
+          <div class="label"><div class="t">Launch at Windows Startup</div><div class="d">Open automatically when you sign in</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togStartup" aria-label="Launch at Windows Startup"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Appearance</div></div>
+          <div class="seg" id="segTheme"><button data-v="dark">Dark</button><button data-v="light">Light</button></div>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Default Scroll Mode</div></div>
+          <div class="seg" id="segScrollMode"><button data-v="Ptp">Trackpad Smooth</button><button data-v="SmoothWheel">Smooth Wheel</button><button data-v="Native">System Native</button></div>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Disable Pointer Acceleration</div><div class="d">Use raw linear pointer movement (turns off Windows Enhance Pointer Precision)</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togDisableAccel" aria-label="Disable Pointer Acceleration"><span class="track"></span><span class="knob"></span></label>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Profiles &amp; Backup</h2>
+        <div class="prof-bar">
+          <select id="profileSelect" aria-label="Active profile">
+            <option value="Default">Default</option>
+          </select>
+          <button class="mini-action-btn" id="profSaveBtn" type="button">Save</button>
+          <button class="mini-action-btn ghost" id="profNewBtn" type="button">New</button>
+          <button class="mini-action-btn ghost" id="profDupBtn" type="button">Duplicate</button>
+          <button class="mini-action-btn ghost" id="profRenameBtn" type="button">Rename</button>
+          <button class="mini-action-btn ghost danger" id="profDelBtn" type="button">Delete</button>
+        </div>
+        <div class="prof-prompt" id="profPromptBar">
+          <input type="text" id="profNameInput" placeholder="Profile name (e.g. Gaming, Design)">
+          <button class="btn-primary" id="profPromptOk" type="button" style="padding:6px 12px;">Confirm</button>
+          <button class="btn-ghost" id="profPromptCancel" type="button" style="padding:6px 10px;">Cancel</button>
+        </div>
+        <div class="prof-msg" id="profMsg"></div>
+        <div class="row">
+          <div class="label"><div class="t">Import / Export JSON</div><div class="d">Back up or share your full scrolling, button, and per-app configuration</div></div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn-ghost" id="exportJsonBtn" type="button">Export JSON</button>
+            <button class="btn-ghost" id="importJsonBtn" type="button">Import JSON</button>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Status</h2>
+        <div class="status-card"><span class="status-dot green" id="statusDot"></span><span class="status-text" id="statusText">Virtual Touchpad Ready</span></div>
+        <div class="row">
+          <button class="btn-ghost" id="openFolderBtn">Open Settings Folder</button>
+          <button class="btn-ghost danger" id="resetBtn">Reset to Defaults</button>
+        </div>
+      </div>
+
+      <!-- SOFTWARE UPDATES -->
+      <div class="card" id="card-updates">
+        <div class="card-head-row">
+          <h2>Software Updates</h2>
+          <div class="ship-head-meta">
+            <span class="ship-pill" id="updVersionPill">v1.0.0</span>
+            <span class="ship-badge" id="updStateBadge">Idle</span>
+          </div>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Update Channel</div><div class="d">Choose Stable releases or early Beta builds</div></div>
+          <div class="seg" id="segUpdateChannel">
+            <button type="button" data-v="stable" class="active">Stable</button>
+            <button type="button" data-v="beta">Beta</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Automatically check for updates</div><div class="d">Checks periodically in the background when a feed URL is configured</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togAutoCheckUpdates" aria-label="Automatically check for updates"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="upd-status-box">
+          <div class="upd-status-line">
+            <span class="upd-status-msg" id="updStatusMsg">Ready to check for updates.</span>
+            <span class="upd-last-checked" id="updLastChecked"></span>
+          </div>
+          <div class="upd-progress-wrap" id="updProgressWrap">
+            <div class="upd-progress-track"><div class="upd-progress-fill" id="updProgressFill"></div></div>
+            <span class="upd-progress-pct" id="updProgressPct">0%</span>
+          </div>
+          <div class="upd-notes-box" id="updNotesBox">
+            <div class="upd-notes-title" id="updNotesTitle">Release Notes</div>
+            <div class="upd-notes-text" id="updNotesText"></div>
+          </div>
+          <div class="upd-actions">
+            <button class="btn-ghost" id="btnCheckUpdates" type="button">Check for Updates</button>
+            <button class="btn-primary" id="btnInstallUpdate" type="button" style="display:none;">Download &amp; Install</button>
+            <button class="btn-ghost danger" id="btnCancelUpdate" type="button" style="display:none;">Cancel Download</button>
+          </div>
+        </div>
+        <details class="ship-details" id="updAdvancedDetails">
+          <summary>Custom Update Feed URL (Advanced)</summary>
+          <div class="ship-details-body">
+            <div class="ship-url-row">
+              <input type="text" id="inpCustomAppcastUrl" aria-label="Custom Update Feed URL" placeholder="Enter HTTPS appcast JSON URL (or leave blank for default)">
+              <button class="mini-action-btn" id="btnSaveAppcastUrl" type="button">Save Feed URL</button>
+            </div>
+            <div class="ship-feedback" id="updFeedbackMsg"></div>
+          </div>
+        </details>
+      </div>
+
+      <!-- 1:1 PRECISION TRACKPAD DRIVER -->
+      <div class="card" id="card-driver">
+        <div class="card-head-row">
+          <h2>1:1 Precision Trackpad Driver</h2>
+          <div class="ship-head-meta">
+            <span class="ship-pill" id="drvBackendBadge">Smooth Wheel Fallback</span>
+            <button class="mini-action-btn ghost" id="btnRefreshDriver" type="button">Refresh Status</button>
+          </div>
+        </div>
+        <div class="row" style="padding-top:4px;padding-bottom:10px;">
+          <div class="label"><div class="t">Trackpad Engine</div><div class="d">Switches live immediately with no restart required</div></div>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+            <select class="mod-select" id="selPtpBackend" aria-label="Trackpad Engine">
+              <option value="auto">Auto (Zero-Driver Default)</option>
+              <option value="synthetic">Zero-Driver Trackpad (Win11 Native)</option>
+              <option value="usbip">Signed USB/IP Driver (Secure Boot ON)</option>
+              <option value="vhf">KMDF VHF Kernel Driver (Test Mode)</option>
+              <option value="wheel">Smooth Wheel Only (No Trackpad)</option>
+            </select>
+            <div class="ship-feedback" id="ptpBackendHint"></div>
+          </div>
+        </div>
+        <div class="drv-pills-grid">
+          <div class="drv-pill-box">
+            <div class="drv-pill-k">Trackpad Driver</div>
+            <div class="drv-pill-v"><span class="drv-dot" id="drvDotDriver"></span><span id="drvValDriver">Checking…</span></div>
+          </div>
+          <div class="drv-pill-box">
+            <div class="drv-pill-k">Test Signing</div>
+            <div class="drv-pill-v"><span class="drv-dot" id="drvDotTestSign"></span><span id="drvValTestSign">—</span></div>
+          </div>
+          <div class="drv-pill-box">
+            <div class="drv-pill-k">Secure Boot</div>
+            <div class="drv-pill-v"><span class="drv-dot" id="drvDotSecureBoot"></span><span id="drvValSecureBoot">—</span></div>
+          </div>
+          <div class="drv-pill-box">
+            <div class="drv-pill-k">Active Scroll Engine</div>
+            <div class="drv-pill-v"><span class="drv-dot" id="drvDotEngine"></span><span id="drvValEngine">—</span></div>
+          </div>
+        </div>
+        <div class="drv-guide-box" id="drvGuideBox">
+          <div class="drv-guide-title" id="drvGuideTitle">Checking trackpad driver status…</div>
+          <div class="drv-guide-desc" id="drvGuideDesc">Inspecting Virtual Precision Touchpad driver availability and Windows boot configuration.</div>
+          <div class="drv-guide-actions" id="drvGuideActions"></div>
+          <div class="drv-confirm-box" id="drvRebootConfirm">
+            <div class="drv-confirm-text">Windows will enable Test Mode, schedule automatic driver setup on your next sign-in, and restart your PC. Please save any open work before continuing.</div>
+            <div class="drv-guide-actions">
+              <button class="btn-primary" id="btnConfirmRebootInstall" type="button">Confirm Reboot &amp; Enable</button>
+              <button class="btn-ghost" id="btnDismissRebootConfirm" type="button">Not Now</button>
+            </div>
+          </div>
+          <details class="ship-details" id="drvSecureBootSteps" style="display:none;border-top:none;padding:2px 0 0;">
+            <summary>How to Unlock 1:1 Trackpad Driver</summary>
+            <ol class="drv-steps">
+              <li>Open <strong>Settings → System → Recovery → Advanced startup → Restart now</strong>.</li>
+              <li>Choose <strong>Troubleshoot → Advanced options → UEFI Firmware Settings → Restart</strong>.</li>
+              <li>In your UEFI/BIOS Security or Boot settings, disable <strong>Secure Boot</strong>, then save and exit.</li>
+              <li>After Windows boots, return to <strong>General → 1:1 Precision Trackpad Driver</strong> and click <strong>Refresh Status</strong> to enable Test Mode and install the driver.</li>
+            </ol>
+          </details>
+        </div>
+        <div class="drv-optional-box" id="drvOptionalBackends">
+          <div class="drv-optional-hdr">Optional Driver Backends</div>
+          <div class="drv-opt-row" id="drvOptUsbipRow">
+            <div class="drv-opt-info">
+              <div class="drv-opt-title">
+                <span>Signed USB/IP Driver (usbip-win2)</span>
+                <span class="drv-opt-badge muted" id="drvOptUsbipBadge">Checking...</span>
+              </div>
+              <div class="drv-opt-desc" id="drvOptUsbipDesc">Microsoft-signed virtual USB trackpad. Works with Secure Boot ON and Test Mode OFF.</div>
+            </div>
+            <div class="drv-opt-actions" id="drvOptUsbipActions"></div>
+          </div>
+          <div class="drv-opt-row" id="drvOptVhfRow">
+            <div class="drv-opt-info">
+              <div class="drv-opt-title">
+                <span>KMDF VHF Driver (MmfVhfPtp)</span>
+                <span class="drv-opt-badge muted" id="drvOptVhfBadge">Checking...</span>
+              </div>
+              <div class="drv-opt-desc" id="drvOptVhfDesc">Kernel-mode VHF Precision Touchpad driver. Requires Windows Test Mode (Secure Boot OFF).</div>
+            </div>
+            <div class="drv-opt-actions" id="drvOptVhfActions"></div>
+          </div>
+        </div>
+        <div class="ship-feedback" id="drvFeedbackMsg" style="padding-bottom:10px;"></div>
+      </div>
+
+      <!-- TELEMETRY & DIAGNOSTICS -->
+      <div class="card" id="card-telemetry">
+        <h2>Telemetry &amp; Diagnostics</h2>
+        <div class="row">
+          <div class="label"><div class="t">Anonymous Crash &amp; Diagnostic Telemetry</div><div class="d">Helps diagnose crashes and driver issues. Personal paths, window titles, and credentials are always redacted.</div></div>
+          <label class="toggle sm"><input type="checkbox" id="togTelemetryEnabled" aria-label="Anonymous Crash and Diagnostic Telemetry"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Anonymous Device ID</div><div class="d">Random local identifier stored outside shareable profile exports</div></div>
+          <div class="tel-uuid-wrap">
+            <span class="tel-uuid-pill" id="telUuidPill">—</span>
+            <button class="mini-action-btn ghost" id="btnCopyTelUuid" type="button">Copy ID</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="label"><div class="t">Redacted Diagnostics Bundle</div><div class="d">Exports redacted summary, config, profiles, and recent logs as a .zip archive</div></div>
+          <button class="btn-ghost" id="btnExportDiag" type="button">Export Redacted Diagnostics (.zip)</button>
+        </div>
+        <div class="diag-result-box" id="diagResultBanner">
+          <div class="diag-result-text" id="diagResultText"></div>
+          <button class="mini-action-btn ghost" id="btnRevealDiag" type="button" style="display:none;">Show in Explorer</button>
+        </div>
+        <details class="ship-details" id="telAdvancedDetails">
+          <summary>Custom Telemetry Endpoint (Advanced)</summary>
+          <div class="ship-details-body">
+            <div class="ship-url-row">
+              <input type="text" id="inpTelEndpointUrl" aria-label="Custom Telemetry Endpoint URL" placeholder="Enter HTTPS telemetry receiver URL (or leave blank to keep local)">
+              <button class="mini-action-btn" id="btnSaveTelEndpoint" type="button">Save Endpoint</button>
+              <button class="mini-action-btn ghost" id="btnSendTestTel" type="button">Send Test Event</button>
+            </div>
+            <div class="tel-stats-line" id="telStatsLine"></div>
+            <div class="ship-feedback" id="telFeedbackMsg"></div>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <!-- DEBUG -->
+    <div class="panel" id="panel-debug">
+      <div class="card">
+        <h2>Live Input Telemetry</h2>
+        <div class="dbg-status-grid">
+          <div class="dbg-stat-box">
+            <div class="dbg-stat-k">Logitech HID++</div>
+            <div class="dbg-stat-v"><span class="dbg-pill-dot" id="dbgHidppDot"></span><span id="dbgHidppTitle">Checking…</span></div>
+            <div class="dbg-stat-sub" id="dbgHidppSub">Zero overhead when Debug tab is closed</div>
+          </div>
+          <div class="dbg-stat-box">
+            <div class="dbg-stat-k">Active App &amp; Engine</div>
+            <div class="dbg-stat-v"><span class="dbg-pill-dot green" id="dbgPtpDot"></span><span id="dbgAppMode">—</span></div>
+            <div class="dbg-stat-sub" id="dbgPtpSub">Virtual Touchpad Ready</div>
+          </div>
+          <div class="dbg-stat-box">
+            <div class="dbg-stat-k">Stream Counters</div>
+            <div class="dbg-counters">
+              <div class="dbg-cnt"><span class="n" id="dbgCntTotal">0</span><span class="l">Events</span></div>
+              <div class="dbg-cnt"><span class="n" id="dbgCntMod">0</span><span class="l">Modified</span></div>
+              <div class="dbg-cnt"><span class="n" id="dbgCntPass">0</span><span class="l">Pass</span></div>
+              <div class="dbg-cnt"><span class="n" id="dbgCntDrop">0</span><span class="l">Dropped</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="dbg-toolbar">
+          <button class="dbg-cap-btn" id="dbgCapToggle" type="button" aria-label="Toggle live input capture">
+            <span class="dbg-cap-dot"></span><span id="dbgCapLabel">Paused</span>
+          </button>
+          <div class="seg" id="dbgFilterSeg">
+            <button class="active" data-v="all">All</button>
+            <button data-v="buttons">Buttons &amp; CID</button>
+            <button data-v="scroll">Scroll</button>
+            <button data-v="hidpp">HID++</button>
+          </div>
+          <div class="dbg-actions">
+            <button class="dbg-mini-btn accent" id="dbgReprobeBtn" type="button">Re-Probe Logitech Now</button>
+            <button class="dbg-mini-btn" id="dbgCopyBtn" type="button">Copy Trace</button>
+            <button class="dbg-mini-btn" id="dbgClearBtn" type="button">Clear</button>
+          </div>
+        </div>
+        <div class="dbg-table-wrap">
+          <div class="dbg-scroll" id="dbgScroll">
+            <table class="dbg-table">
+              <thead>
+                <tr>
+                  <th class="dbg-c-time">Time</th>
+                  <th class="dbg-c-src">Source</th>
+                  <th class="dbg-c-raw">Raw Input</th>
+                  <th class="dbg-c-arr">→</th>
+                  <th class="dbg-c-mod">Modified Output</th>
+                  <th class="dbg-c-tag">Tag</th>
+                </tr>
+              </thead>
+              <tbody id="dbgTbody">
+                <tr><td colspan="6" class="dbg-empty">Move, scroll, or press any mouse button to inspect raw input vs. modified output in real time.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- FOOTER -->
+  <div class="footer">
+    <div class="saved"><span class="live-dot" id="liveDot"></span><span id="footerText">Saved automatically</span></div>
+    <button class="linkbtn" id="hideTrayBtn" style="padding:0;">Hide to Tray</button>
+  </div>
+</div>
+<script>
+(function(){
+  'use strict';
+  var state = {
+    config: {
+      enabled: true, startWithWindows: false, darkMode: true,
+      defaultScrollMode: 'Ptp', ptpBackend: 'auto', smoothness: 'Regular', speed: 'System',
+      preciseScroll: false, trackpadSimulation: false, momentumArrest: 'Off',
+      fastScrollEnabled: false, speedScale: 1.0, fastScrollBoost: 2.0,
+      inertiaStrength: 1.0, invertScroll: false, invertDrag: false,
+      disablePointerAccel: false, shiftWheelHorizontal: true,
+      ctrlWheelZoom: true, altWheelPrecise: false,
+      enableScroll: true, enableButtons: true, lockPointerDuringDrag: true,
+      swiftScrollEnabled: true, modHorizontalMask: 1, modZoomMask: 2,
+      modPreciseMask: 4, modSwiftMask: 3, rightClickDragEnabled: false,
+      clickHoldMs: 250, doubleClickWindowMs: 280, modTapEnabled: false,
+      modTapButtonId: 8, modTapThresholdMs: 180,
+      modTapLeftClickAction: 'None', modTapRightClickAction: 'None',
+      activeProfileName: 'Default',
+      updateChannel: 'stable', autoCheckUpdates: true, customAppcastUrl: '',
+      telemetryEnabled: true, telemetryEndpointUrl: '',
+      appRules: [], buttons: []
+    },
+    actionOptions: [{id:'None',label:'None (Default)'}],
+    slotActionOptions: null,
+    curves: { acceleration: [], decay: [] },
+    status: { connected: true, ready: true, summary: 'Virtual Touchpad Ready', logitechNote: '' },
+    appVersion: '1.0.0',
+    updateStatus: {
+      state: 'Idle', currentVersion: '1.0.0', available: null, downloadProgress: 0,
+      message: '', lastCheckedUtc: '', channel: 'stable', autoCheckEnabled: true,
+      downloadedInstallerPath: '', feedConfigured: false
+    },
+    driverStatus: {
+      ptpConnected: false, ptpDevicePresent: false, testSigningEnabled: false,
+      secureBootEnabled: false, isAdmin: false, isArm64: false, installScope: 'per-user',
+      driverFilesPresent: false, activeBackend: '', syntheticSupported: false,
+      usbipDriverAvailable: false, usbipFilesPresent: false,
+      recommendation: 'DisableSecureBootGuide',
+      summaryText: 'Checking driver status…', detailText: ''
+    },
+    telemetryStatus: {
+      enabled: true, uuid: '', endpointUrl: '', endpointConfigured: false,
+      queuedCount: 0, sentBatches: 0, sentEvents: 0, failedBatches: 0,
+      lastSentUtc: '', lastError: ''
+    },
+    diagnosticsResult: null,
+    profiles: ['Default'],
+    activeProfile: 'Default',
+    gamingModePaused: false,
+    runningApps: [],
+    captureArmed: false
+  };
+  var openMoreTriggers = {};
+  var openAppOverrides = {};
+  var activeShortcutRec = null; // { btnObj, vkKey, modsKey, pillEl }
+  var profPromptMode = null; // 'new' | 'dup' | 'rename'
+  var sending = false;
+  var activeTab = 'scrolling';
+  var manualScanPending = false;
+  var debugState = {
+    listening: false,
+    userPaused: false,
+    filter: 'all',
+    rows: [],
+    snapshot: null,
+    stats: { total: 0, modified: 0, passThrough: 0, dropped: 0 }
+  };
+  var MAX_DEBUG_ROWS = 250;
+  function $(id){ return document.getElementById(id); }
+
+  // ---- BRIDGE ----
+  function post(obj){
+    try {
+      if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
+        window.chrome.webview.postMessage(JSON.stringify(obj));
+      }
+    } catch(e){}
+  }
+  function sendConfig(){
+    if (sending) { return; }
+    post({ type:'updateConfig', config: state.config });
+  }
+  var cfgTimer = null;
+  function sendConfigDebounced(){
+    if (cfgTimer) clearTimeout(cfgTimer);
+    cfgTimer = setTimeout(function(){ cfgTimer=null; sendConfig(); }, 50);
+  }
+
+  // ---- WINDOW CONTROLS ----
+  // Swap the Maximize/Restore icon (via body.is-maximized) and update the button's
+  // label/tooltip. The frameless card's inner hairline is dropped by the same class.
+  function setMaximized(max){
+    document.body.classList.toggle('is-maximized', !!max);
+    var mb = $('btnWinMax');
+    if (mb){
+      mb.setAttribute('aria-label', max ? 'Restore' : 'Maximize');
+      mb.setAttribute('title', max ? 'Restore' : 'Maximize');
+    }
+  }
+  // Elements that must NOT start a window drag or trigger dbl-click maximize.
+  var DRAG_EXCLUDE = 'button, input, select, a, label, .nav-pills, .pillnav, .seg, .win-controls, .toggle, [role="button"]';
+  function isInteractive(target){
+    return !!(target && target.closest && target.closest(DRAG_EXCLUDE));
+  }
+
+  window.__mmfReceive = function(msg){
+    try {
+      var m = (typeof msg === 'string') ? JSON.parse(msg) : msg;
+      if (!m || !m.type) return;
+      if (m.type === 'state') {
+        if (m.config) state.config = m.config;
+        if (m.actionOptions) state.actionOptions = m.actionOptions;
+        if (m.slotActionOptions) state.slotActionOptions = m.slotActionOptions;
+        if (m.curves) state.curves = m.curves;
+        if (m.status) state.status = m.status;
+        if (m.profiles) state.profiles = m.profiles;
+        if (m.activeProfile) state.activeProfile = m.activeProfile;
+        else if (state.config && state.config.activeProfileName) state.activeProfile = state.config.activeProfileName;
+        if (m.gamingModePaused !== undefined) state.gamingModePaused = !!m.gamingModePaused;
+        if (m.appVersion) state.appVersion = String(m.appVersion);
+        if (m.updateStatus) state.updateStatus = m.updateStatus;
+        if (m.driverStatus) state.driverStatus = m.driverStatus;
+        if (m.telemetryStatus) state.telemetryStatus = m.telemetryStatus;
+        state.captureArmed = !!m.captureArmed;
+        if (m.maximized !== undefined) setMaximized(!!m.maximized);
+        sending = true; try { renderAll(); } finally { sending = false; }
+      } else if (m.type === 'updateStatus') {
+        if (m.updateStatus) {
+          state.updateStatus = m.updateStatus;
+          if (m.updateStatus.customAppcastUrl !== undefined) {
+            state.config.customAppcastUrl = m.updateStatus.customAppcastUrl;
+          }
+        }
+        renderUpdates();
+      } else if (m.type === 'updateFeedback') {
+        showShipFeedback('updFeedbackMsg', m.message, m.ok === false);
+      } else if (m.type === 'driverStatus') {
+        if (m.driverStatus) state.driverStatus = m.driverStatus;
+        if (m.status) {
+          state.status = m.status;
+          renderStatus();
+        }
+        if ($('drvFeedbackMsg') && $('drvFeedbackMsg').textContent === 'Refreshing driver status…') {
+          $('drvFeedbackMsg').textContent = '';
+        }
+        renderDriver();
+        if (pendingBackendTarget) {
+          var settledTarget = pendingBackendTarget;
+          var dNow = state.driverStatus || {};
+          var reqNow = String(settledTarget || (state.config && state.config.ptpBackend) || 'auto').toLowerCase();
+          var activeNow = String(dNow.activeBackend || (state.status && state.status.activePtpBackend) || '');
+          pendingBackendTarget = '';
+          if (pendingBackendTimer) { clearTimeout(pendingBackendTimer); pendingBackendTimer = null; }
+          var matched = false;
+          if (reqNow === 'usbip') matched = (activeNow === 'usbip-win2');
+          else if (reqNow === 'vhf') matched = (activeNow === 'MmfVhfPtp');
+          else if (reqNow === 'synthetic') matched = (activeNow === 'SyntheticTouchpad');
+          else if (reqNow === 'wheel') matched = (!activeNow || activeNow === 'SmoothWheel');
+          else if (reqNow === 'auto') matched = (!!activeNow && activeNow !== 'SmoothWheel');
+          var shown = (reqNow === 'wheel') ? 'SmoothWheel' : (activeNow || 'SmoothWheel');
+          if (matched) {
+            showShipFeedback('ptpBackendHint', 'Switched live to ' + shown + '.', false);
+          } else {
+            showShipFeedback(
+              'ptpBackendHint',
+              'Requested ' + reqNow + ' is unavailable; fell back to ' + shown + '. Install the optional driver below.',
+              true
+            );
+          }
+        }
+      } else if (m.type === 'driverActionResult') {
+        showShipFeedback('drvFeedbackMsg', m.message, m.ok === false);
+      } else if (m.type === 'telemetryStatus') {
+        if (m.telemetryStatus) {
+          state.telemetryStatus = m.telemetryStatus;
+          if (m.telemetryStatus.endpointUrl !== undefined) {
+            state.config.telemetryEndpointUrl = m.telemetryStatus.endpointUrl;
+          }
+        }
+        renderTelemetry();
+      } else if (m.type === 'telemetryFeedback') {
+        showShipFeedback('telFeedbackMsg', m.message, m.ok === false);
+      } else if (m.type === 'diagnosticsResult') {
+        state.diagnosticsResult = m;
+        renderDiagnosticsResult();
+      } else if (m.type === 'selectTab') {
+        if (m.tab) activateTab(m.tab);
+        if (m.scrollTo) {
+          setTimeout(function(){
+            var targetEl = $(m.scrollTo);
+            if (targetEl && targetEl.scrollIntoView) {
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+          }, 80);
+        }
+      } else if (m.type === 'profilesList') {
+        if (m.profiles) state.profiles = m.profiles;
+        if (m.activeProfile) state.activeProfile = m.activeProfile;
+        renderProfiles();
+        if (m.message) showProfMsg(m.message, m.ok === false);
+      } else if (m.type === 'runningApps') {
+        state.runningApps = m.apps || [];
+        renderRunningApps();
+      } else if (m.type === 'windowState') {
+        setMaximized(!!m.maximized);
+      } else if (m.type === 'buttonCaptured') {
+        state.captureArmed = false;
+        if (m.config) state.config = m.config;
+        if (m.curves) state.curves = m.curves;
+        sending = true; try { renderCapture(); renderButtons(); renderCurves(); } finally { sending = false; }
+        highlightCaptured(m.buttonId, m.displayName);
+        lightZone(m.buttonId, true);
+      } else if (m.type === 'liveActivity') {
+        pulseZone(m.buttonId);
+        flashLive(m.label);
+      } else if (m.type === 'scanResult') {
+        if (m.config) state.config = m.config;
+        var count = (typeof m.count === 'number') ? m.count : (m.buttons ? m.buttons.length : 0);
+        var note = m.note || m.logitechNote || '';
+        if (note) { state.status.logitechNote = note; }
+        sending = true; try { renderButtons(); renderLogiNote(); } finally { sending = false; }
+        if (manualScanPending || count > 0) {
+          manualScanPending = false;
+          setFlash(count > 0 ? ('Found ' + count + ' extra button' + (count===1?'':'s')) : (note || 'No extra buttons found'));
+        }
+      } else if (m.type === 'debugBatch') {
+        handleDebugBatch(m);
+      } else if (m.type === 'debugPaused') {
+        debugState.listening = false;
+        renderDebugControls();
+      }
+    } catch(e){}
+  };
+
+  // Route host -> web messages (CoreWebView2.PostWebMessageAsJson) into the handler
+  // above. e.data is the already-parsed JSON object. Without this listener the UI
+  // never receives config/state and stays on its built-in defaults.
+  if (window.chrome && window.chrome.webview && window.chrome.webview.addEventListener) {
+    window.chrome.webview.addEventListener('message', function(e){ window.__mmfReceive(e.data); });
+  }
+
+  // ---- SEG HELPERS ----
+  function setSeg(container, value){
+    var btns = container.querySelectorAll('button');
+    for (var i=0;i<btns.length;i++){ btns[i].classList.toggle('active', btns[i].getAttribute('data-v')===String(value)); }
+  }
+  function wireSeg(container, onPick){
+    container.addEventListener('click', function(e){
+      var b = e.target.closest('button'); if(!b) return;
+      var v = b.getAttribute('data-v');
+      setSeg(container, v); onPick(v);
+    });
+  }
+
+  // ---- RENDER ----
+  function renderAll(){
+    var c = state.config;
+    document.documentElement.setAttribute('data-theme', c.darkMode ? 'dark' : 'light');
+    $('masterEnable').checked = !!c.enabled;
+    if ($('gamingPill')) $('gamingPill').classList.toggle('on', !!state.gamingModePaused);
+    if ($('togEnableScroll')) $('togEnableScroll').checked = (c.enableScroll !== false);
+    if ($('togLockPointer')) $('togLockPointer').checked = (c.lockPointerDuringDrag !== false);
+    setSeg($('segSmoothness'), c.smoothness);
+    $('togTrackpad').checked = !!c.trackpadSimulation;
+    $('togInvert').checked = !!c.invertScroll;
+    $('togInvertDrag').checked = !!c.invertDrag;
+    setSeg($('segSpeed'), c.speed);
+    $('togPrecise').checked = !!c.preciseScroll;
+    $('togShift').checked = !!c.shiftWheelHorizontal;
+    $('togCtrl').checked = !!c.ctrlWheelZoom;
+    $('togAlt').checked = !!c.altWheelPrecise;
+    if ($('togSwift')) $('togSwift').checked = (c.swiftScrollEnabled !== false);
+    if ($('selModHoriz')) $('selModHoriz').value = String(c.modHorizontalMask != null ? c.modHorizontalMask : 1);
+    if ($('selModZoom')) $('selModZoom').value = String(c.modZoomMask != null ? c.modZoomMask : 2);
+    if ($('selModPrecise')) $('selModPrecise').value = String(c.modPreciseMask != null ? c.modPreciseMask : 4);
+    if ($('selModSwift')) $('selModSwift').value = String(c.modSwiftMask != null ? c.modSwiftMask : 3);
+    $('slSpeedScale').value = c.speedScale; $('valSpeedScale').textContent = Number(c.speedScale).toFixed(2)+'×';
+    $('slFastBoost').value = c.fastScrollBoost; $('valFastBoost').textContent = Number(c.fastScrollBoost).toFixed(2)+'×';
+    $('togFast').checked = !!c.fastScrollEnabled;
+    $('slInertia').value = c.inertiaStrength; $('valInertia').textContent = Number(c.inertiaStrength).toFixed(2)+'×';
+    setSeg($('segArrest'), c.momentumArrest);
+    if ($('togEnableButtons')) $('togEnableButtons').checked = (c.enableButtons !== false);
+    if ($('togRightClickDrag')) $('togRightClickDrag').checked = !!c.rightClickDragEnabled;
+    var holdMs = c.clickHoldMs != null ? Number(c.clickHoldMs) : 250;
+    if ($('slClickHoldMs')) { $('slClickHoldMs').value = holdMs; $('valClickHoldMs').textContent = holdMs + ' ms'; }
+    if ($('togModTap')) $('togModTap').checked = !!c.modTapEnabled;
+    if ($('modTapGrid')) $('modTapGrid').classList.toggle('disabled', !c.modTapEnabled);
+    if ($('selModTapBtn')) $('selModTapBtn').value = String(c.modTapButtonId != null ? c.modTapButtonId : 8);
+    var mtMs = c.modTapThresholdMs != null ? Number(c.modTapThresholdMs) : 180;
+    if ($('slModTapMs')) { $('slModTapMs').value = mtMs; $('valModTapMs').textContent = mtMs + ' ms'; }
+    if ($('selModTapLeft')) $('selModTapLeft').innerHTML = optionsHtmlForSlot('extraClick', c.modTapLeftClickAction || 'None');
+    if ($('selModTapRight')) $('selModTapRight').innerHTML = optionsHtmlForSlot('extraClick', c.modTapRightClickAction || 'None');
+    $('togStartup').checked = !!c.startWithWindows;
+    $('togDisableAccel').checked = !!c.disablePointerAccel;
+    setSeg($('segTheme'), c.darkMode ? 'dark' : 'light');
+    setSeg($('segScrollMode'), c.defaultScrollMode);
+    if ($('selPtpBackend')) $('selPtpBackend').value = c.ptpBackend || 'auto';
+    updateBounceVisibility();
+    renderButtons(); renderApps(); renderCurves(); renderStatus(); renderCapture(); renderLogiNote(); renderProfiles(); renderRunningApps();
+    renderUpdates(); renderDriver(); renderTelemetry();
+  }
+
+  function updateBounceVisibility(){
+    var show = state.config.smoothness === 'High' || state.config.smoothness === 'Regular';
+    var row = $('rowBounce');
+    row.classList.toggle('collapsing', !show);
+    row.classList.toggle('expanded', show);
+  }
+
+  function modeLabel(mode){
+    return mode==='Ptp' ? 'Trackpad Smooth' : mode==='SmoothWheel' ? 'Smooth Wheel' : 'System Native';
+  }
+
+  function findActionLabel(id){
+    var all = state.actionOptions || [];
+    for (var i=0;i<all.length;i++){
+      if (String(all[i].id) === String(id)) return all[i].label;
+    }
+    return String(id);
+  }
+
+  function optionsHtmlForSlot(slot, selected){
+    var list = (state.slotActionOptions && state.slotActionOptions[slot]) ? state.slotActionOptions[slot] : (state.actionOptions || []);
+    var h = '';
+    var found = false;
+    var sel = String(selected == null ? 'None' : selected);
+    for (var i=0;i<list.length;i++){
+      var o = list[i];
+      var isSel = String(o.id) === sel;
+      if (isSel) found = true;
+      h += '<option value="'+escapeHtml(o.id)+'"'+(isSel?' selected':'')+'>'+escapeHtml(o.label)+'</option>';
+    }
+    // Always preserve any legacy assigned action even if it belongs to another slot.
+    if (!found && sel) {
+      h += '<option value="'+escapeHtml(sel)+'" selected>'+escapeHtml(findActionLabel(sel))+' (Legacy)</option>';
+    }
+    return h;
+  }
+
+  function dragHintFor(action){
+    if (action === 'FourWayGestures') return '↑ Mission Control · ↓ App Exposé · ← → Virtual Desktops';
+    if (action === 'VolumeBrightness') return '↕ Volume · ↔ Brightness (Pointer Freeze + Flywheel)';
+    if (action === 'BrightnessVolume') return '↕ Brightness · ↔ Volume (Pointer Freeze + Flywheel)';
+    if (action === 'RotateZoom') return '↔ Rotate (Shift = 90° snap) · ↕ Zoom';
+    if (action === 'VolumeHorizontal') return '↔ Horizontal Volume (Pointer Freeze + Flywheel)';
+    if (action === 'BrightnessHorizontal') return '↔ Horizontal Brightness (Pointer Freeze + Flywheel)';
+    if (action === 'MiddleButtonDrag') return 'Holds Middle Mouse Button while dragging (CAD / 3D)';
+    if (action === 'NotificationCenter') return '← Drag Left: Open (Win+N) · → Drag Right: Close';
+    return '';
+  }
+
+  function formatShortcutDisplay(vk, mods){
+    var m = Number(mods) || 0;
+    var parts = [];
+    if (m & 2) parts.push('Ctrl');
+    if (m & 4) parts.push('Alt');
+    if (m & 1) parts.push('Shift');
+    if (m & 8) parts.push('Win');
+    var k = Number(vk) || 0;
+    if (k > 0) {
+      var name = '';
+      if (k >= 65 && k <= 90) name = String.fromCharCode(k);
+      else if (k >= 48 && k <= 57) name = String.fromCharCode(k);
+      else if (k >= 112 && k <= 135) name = 'F' + (k - 111);
+      else {
+        var map = {
+          8:'Backspace', 9:'Tab', 13:'Enter', 27:'Esc', 32:'Space',
+          33:'PgUp', 34:'PgDn', 35:'End', 36:'Home',
+          37:'Left', 38:'Up', 39:'Right', 40:'Down',
+          45:'Ins', 46:'Del', 186:';', 187:'=', 188:',', 189:'-',
+          190:'.', 191:'/', 192:'`', 219:'[', 220:'\\', 221:']', 222:"'"
+        };
+        name = map[k] || ('Key 0x' + k.toString(16).toUpperCase());
+      }
+      if (k !== 16 && k !== 17 && k !== 18 && k !== 91 && k !== 92) parts.push(name);
+    }
+    return parts.length ? parts.join('+') : '';
+  }
+
+  function countExtraTriggers(b){
+    var n = 0;
+    if (b.doubleClickAction && b.doubleClickAction !== 'None' && b.doubleClickAction !== 'DefaultPassThrough') n++;
+    if (b.tripleClickAction && b.tripleClickAction !== 'None' && b.tripleClickAction !== 'DefaultPassThrough') n++;
+    if (b.holdAction && b.holdAction !== 'None' && b.holdAction !== 'DefaultPassThrough') n++;
+    if (Number(b.requiredKeyMods) > 0) n++;
+    return n;
+  }
+
+  function reqModOptionsHtml(selected){
+    var opts = [
+      [0, 'Any (No modifier required)'],
+      [1, 'Shift'], [2, 'Ctrl'], [4, 'Alt'], [8, 'Win'],
+      [3, 'Ctrl+Shift'], [6, 'Ctrl+Alt'], [5, 'Alt+Shift']
+    ];
+    var sel = Number(selected) || 0;
+    var h = '';
+    for (var i=0;i<opts.length;i++){
+      h += '<option value="'+opts[i][0]+'"'+(opts[i][0]===sel?' selected':'')+'>'+opts[i][1]+'</option>';
+    }
+    return h;
+  }
+
+  function buildShortcutRecorderHtml(slotKey, actionVal, vk, mods){
+    if (actionVal !== 'KeyboardShortcut') return '';
+    var lbl = formatShortcutDisplay(vk, mods) || 'Click to record keys…';
+    return '<div class="sc-recorder" data-sc-slot="'+slotKey+'">'+
+      '<button type="button" class="sc-pill" data-sc-pill="'+slotKey+'">'+escapeHtml(lbl)+'</button>'+
+      '<button type="button" class="sc-clear" data-sc-clear="'+slotKey+'" title="Clear shortcut">×</button>'+
+    '</div>';
+  }
+
+  function stopShortcutRecording(){
+    if (activeShortcutRec && activeShortcutRec.pillEl){
+      activeShortcutRec.pillEl.classList.remove('recording');
+      var lbl = formatShortcutDisplay(activeShortcutRec.btnObj[activeShortcutRec.vkKey], activeShortcutRec.btnObj[activeShortcutRec.modsKey]);
+      activeShortcutRec.pillEl.textContent = lbl || 'Click to record keys…';
+    }
+    activeShortcutRec = null;
+  }
+
+  function startShortcutRecording(btnObj, vkKey, modsKey, pillEl){
+    if (activeShortcutRec && activeShortcutRec.pillEl === pillEl){
+      stopShortcutRecording();
+      return;
+    }
+    stopShortcutRecording();
+    activeShortcutRec = { btnObj: btnObj, vkKey: vkKey, modsKey: modsKey, pillEl: pillEl };
+    pillEl.classList.add('recording');
+    pillEl.textContent = 'Press shortcut keys… (Esc cancels)';
+  }
+
+  function wireShortcutRecorders(container, btnObj){
+    var slots = [
+      ['click', 'clickShortcutVk', 'clickShortcutMods'],
+      ['dbl', 'doubleClickShortcutVk', 'doubleClickShortcutMods'],
+      ['hold', 'holdShortcutVk', 'holdShortcutMods']
+    ];
+    for (var i=0;i<slots.length;i++){
+      (function(sKey, vkKey, modsKey){
+        var pill = container.querySelector('[data-sc-pill="'+sKey+'"]');
+        var clr = container.querySelector('[data-sc-clear="'+sKey+'"]');
+        if (pill){
+          pill.addEventListener('click', function(){ startShortcutRecording(btnObj, vkKey, modsKey, pill); });
+        }
+        if (clr){
+          clr.addEventListener('click', function(){
+            stopShortcutRecording();
+            btnObj[vkKey] = 0;
+            btnObj[modsKey] = 0;
+            renderButtons();
+            sendConfig();
+          });
+        }
+      })(slots[i][0], slots[i][1], slots[i][2]);
+    }
+  }
+
+  function formatCidHex(cid){
+    var n = Number(cid) || 0;
+    if (n <= 0) return '';
+    var h = n.toString(16).toUpperCase();
+    while (h.length < 4) h = '0' + h;
+    return 'CID 0x' + h;
+  }
+
+  function renderButtons(){
+    stopShortcutRecording();
+    var list = $('buttonList'); list.innerHTML='';
+    var btns = state.config.buttons || [];
+    if (!btns.length){ list.innerHTML = '<div class="empty">No buttons yet. Capture one above.</div>'; return; }
+    for (var i=0;i<btns.length;i++){
+      var b = btns[i];
+      var removable = (b.buttonId > 5 || b.buttonId === 2 || b.cid > 0);
+      var cidText = formatCidHex(b.cid);
+      var hint = dragHintFor(b.dragAction);
+      var extraCount = countExtraTriggers(b);
+      var isOpen = !!openMoreTriggers[String(b.buttonId)];
+      var card = document.createElement('div');
+      card.className = 'btn-card';
+      card.setAttribute('data-bid', b.buttonId);
+      card.innerHTML =
+        '<div class="btn-card-main">'+
+          '<div class="bname-wrap">'+
+            '<div class="bname">'+escapeHtml(b.displayName)+'</div>'+
+            (cidText ? '<div class="bcid">'+escapeHtml(cidText)+'</div>' : '')+
+          '</div>'+
+          '<div class="dropdowns">'+
+            '<div class="dd-group"><span class="dl">Click</span><select data-k="clickAction">'+optionsHtmlForSlot('click', b.clickAction)+'</select>'+buildShortcutRecorderHtml('click', b.clickAction, b.clickShortcutVk, b.clickShortcutMods)+'</div>'+
+            '<div class="dd-group"><span class="dl">Click &amp; Scroll</span><select data-k="scrollAction">'+optionsHtmlForSlot('scroll', b.scrollAction)+'</select></div>'+
+            '<div class="dd-group"><span class="dl">Click &amp; Drag</span><select data-k="dragAction" title="↑ Mission Control · ↓ App Exposé · ← → Virtual Desktops">'+optionsHtmlForSlot('drag', b.dragAction)+'</select><div class="drag-hint">'+escapeHtml(hint)+'</div></div>'+
+          '</div>'+
+          (removable ? '<button class="del-btn" title="Remove">×</button>' : '<div style="width:26px;flex-shrink:0;"></div>')+
+        '</div>'+
+        '<div class="more-trig-bar">'+
+          '<button type="button" class="more-trig-btn" data-role="moreTrigBtn">'+
+            (isOpen ? 'Hide triggers ▴' : 'More triggers… ▾')+
+            (extraCount > 0 ? ' <span class="more-trig-badge">'+extraCount+'</span>' : '')+
+          '</button>'+
+        '</div>'+
+        '<div class="more-trig-drawer'+(isOpen?' open':'')+'" data-role="moreTrigDrawer">'+
+          '<div class="more-trig-grid">'+
+            '<div class="dd-group"><span class="dl">Double-Click</span><select data-k="doubleClickAction">'+optionsHtmlForSlot('extraClick', b.doubleClickAction || 'None')+'</select>'+buildShortcutRecorderHtml('dbl', b.doubleClickAction, b.doubleClickShortcutVk, b.doubleClickShortcutMods)+'</div>'+
+            '<div class="dd-group"><span class="dl">Triple-Click</span><select data-k="tripleClickAction">'+optionsHtmlForSlot('extraClick', b.tripleClickAction || 'None')+'</select></div>'+
+            '<div class="dd-group"><span class="dl">Click &amp; Hold</span><select data-k="holdAction">'+optionsHtmlForSlot('extraClick', b.holdAction || 'None')+'</select>'+buildShortcutRecorderHtml('hold', b.holdAction, b.holdShortcutVk, b.holdShortcutMods)+'</div>'+
+            '<div class="dd-group"><span class="dl">Required Modifier</span><select data-k="requiredKeyMods">'+reqModOptionsHtml(b.requiredKeyMods)+'</select></div>'+
+          '</div>'+
+        '</div>';
+      (function(btn, cardEl){
+        var sels = cardEl.querySelectorAll('select[data-k]');
+        var hintEl = cardEl.querySelector('.drag-hint');
+        for (var j=0;j<sels.length;j++){
+          sels[j].addEventListener('change', function(ev){
+            var k = ev.target.getAttribute('data-k');
+            if (k === 'requiredKeyMods'){
+              btn[k] = parseInt(ev.target.value, 10) || 0;
+            } else {
+              btn[k] = ev.target.value;
+            }
+            if (k === 'dragAction' && hintEl) hintEl.textContent = dragHintFor(btn.dragAction);
+            if (k === 'clickAction' || k === 'doubleClickAction' || k === 'holdAction' || k === 'tripleClickAction' || k === 'requiredKeyMods'){
+              renderButtons();
+            }
+            sendConfig();
+          });
+        }
+        wireShortcutRecorders(cardEl, btn);
+        var moreBtn = cardEl.querySelector('[data-role="moreTrigBtn"]');
+        if (moreBtn){
+          moreBtn.addEventListener('click', function(){
+            var key = String(btn.buttonId);
+            openMoreTriggers[key] = !openMoreTriggers[key];
+            renderButtons();
+          });
+        }
+        var del = cardEl.querySelector('.del-btn');
+        if (del) del.addEventListener('click', function(){
+          var idx = state.config.buttons.indexOf(btn);
+          if (idx>=0) state.config.buttons.splice(idx,1);
+          if (Number(btn.buttonId) === 2) state.config.rightClickDragEnabled = false;
+          renderAll(); sendConfig();
+        });
+      })(b, card);
+      list.appendChild(card);
+    }
+  }
+
+  function findButtonById(id){
+    var btns = state.config.buttons || [];
+    for (var i=0;i<btns.length;i++){
+      if (btns[i] && Number(btns[i].buttonId) === Number(id)) return btns[i];
+    }
+    return null;
+  }
+
+  var presetFlashTimer = null;
+  function flashPreset(txt){
+    var el = $('presetFlash'); if (!el) return;
+    el.textContent = txt; el.classList.add('show');
+    if (presetFlashTimer) clearTimeout(presetFlashTimer);
+    presetFlashTimer = setTimeout(function(){ el.classList.remove('show'); }, 2600);
+  }
+
+  function applyPreset3(){
+    var mid = findButtonById(3);
+    if (mid){
+      mid.clickAction = 'DefaultPassThrough';
+      mid.scrollAction = 'PinchZoom';
+      mid.dragAction = 'FourWayGestures';
+    }
+    renderButtons(); sendConfig();
+    flashPreset('Applied 3-Button Preset');
+  }
+
+  function applyPreset5(){
+    var back = findButtonById(4);
+    if (back){
+      back.clickAction = 'BrowserBack';
+      back.scrollAction = 'HorizontalScroll';
+      back.dragAction = 'FourWayGestures';
+    }
+    var fwd = findButtonById(5);
+    if (fwd){
+      fwd.clickAction = 'BrowserForward';
+      fwd.scrollAction = 'PinchZoom';
+      fwd.dragAction = 'SmoothPanScroll';
+    }
+    var btns = state.config.buttons || [];
+    for (var i=0;i<btns.length;i++){
+      var b = btns[i];
+      if (!b) continue;
+      if (Number(b.buttonId) === 8 || b.cid === 0x00D0 || b.cid === 0x00C3 || b.cid === 0x00D7){
+        b.dragAction = 'FourWayGestures';
+      }
+    }
+    renderButtons(); sendConfig();
+    flashPreset('Applied 5-Button Preset');
+  }
+
+  function renderRunningApps(){
+    var sel = $('runningAppsSelect');
+    if (!sel) return;
+    var apps = state.runningApps || [];
+    var h = '<option value="">Pick a running app…</option>';
+    for (var i=0;i<apps.length;i++){
+      h += '<option value="'+escapeHtml(apps[i])+'">'+escapeHtml(apps[i])+'</option>';
+    }
+    sel.innerHTML = h;
+  }
+
+  function renderProfiles(){
+    var sel = $('profileSelect');
+    if (!sel) return;
+    var list = state.profiles && state.profiles.length ? state.profiles : ['Default'];
+    var active = state.activeProfile || (state.config && state.config.activeProfileName) || 'Default';
+    var h = '';
+    for (var i=0;i<list.length;i++){
+      var p = list[i];
+      var isSel = p.toLowerCase() === active.toLowerCase();
+      h += '<option value="'+escapeHtml(p)+'"'+(isSel?' selected':'')+'>'+escapeHtml(p)+'</option>';
+    }
+    sel.innerHTML = h;
+    var isDef = active.toLowerCase() === 'default';
+    if ($('profRenameBtn')) $('profRenameBtn').disabled = isDef;
+    if ($('profDelBtn')) $('profDelBtn').disabled = isDef;
+  }
+
+  var profMsgTimer = null;
+  function showProfMsg(txt, isErr){
+    var el = $('profMsg');
+    if (!el) return;
+    el.textContent = txt || '';
+    el.className = 'prof-msg' + (isErr ? ' err' : '');
+    if (profMsgTimer) clearTimeout(profMsgTimer);
+    if (txt) profMsgTimer = setTimeout(function(){ el.textContent = ''; }, 4000);
+  }
+
+  function renderApps(){
+    var list = $('appList'); list.innerHTML='';
+    var rules = state.config.appRules || [];
+    if (!rules.length){ list.innerHTML = '<div class="empty">No per-app rules. Add one above.</div>'; return; }
+    for (var i=0;i<rules.length;i++){
+      var r = rules[i];
+      var spd = (typeof r.speedScale === 'number' && !isNaN(r.speedScale)) ? r.speedScale : 1.0;
+      var dirOv = (typeof r.scrollDirectionOverride === 'number') ? r.scrollDirectionOverride : (r.invertScroll ? 2 : 0);
+      var ovs = r.buttonOverrides || [];
+      var ovOpen = !!openAppOverrides[String(r.processName || '')];
+      var card = document.createElement('div');
+      card.className = 'app-card' + (r.disableAll ? ' is-disabled' : '');
+      card.innerHTML =
+        '<div class="app-card-top">'+
+          '<div class="bname">'+escapeHtml(r.processName)+'</div>'+
+          '<div class="seg" data-role="mode">'+
+            '<button data-v="Ptp"'+(r.mode==='Ptp'?' class="active"':'')+'>Trackpad Smooth</button>'+
+            '<button data-v="SmoothWheel"'+(r.mode==='SmoothWheel'?' class="active"':'')+'>Smooth Wheel</button>'+
+            '<button data-v="Native"'+(r.mode==='Native'?' class="active"':'')+'>System Native</button>'+
+          '</div>'+
+          '<button class="del-btn" aria-label="Remove '+escapeHtml(r.processName)+'" title="Remove '+escapeHtml(r.processName)+'">×</button>'+
+        '</div>'+
+        '<div class="app-overrides">'+
+          '<label class="app-opt dim-when-off"><span class="toggle sm"><input type="checkbox" data-role="invert"'+(r.invertScroll?' checked':'')+'><span class="track"></span><span class="knob"></span></span><span>Invert</span></label>'+
+          '<label class="app-opt dim-when-off"><span class="toggle sm"><input type="checkbox" data-role="overrideSpeed"'+(r.overrideSpeed?' checked':'')+'><span class="track"></span><span class="knob"></span></span><span>Speed</span></label>'+
+          '<div class="app-speed-wrap dim-when-off'+(r.overrideSpeed?'':' disabled')+'" data-role="speedWrap">'+
+            '<input type="range" class="slider" data-role="speedScale" min="0.25" max="4" step="0.05" value="'+spd.toFixed(2)+'">'+
+            '<span class="slider-val" data-role="speedVal">'+spd.toFixed(2)+'×</span>'+
+          '</div>'+
+          '<label class="app-opt" style="margin-left:auto;"><span class="toggle sm"><input type="checkbox" data-role="disableAll"'+(r.disableAll?' checked':'')+'><span class="track"></span><span class="knob"></span></span><span>Disable MMF</span></label>'+
+        '</div>'+
+        '<div class="app-extra-row dim-when-off">'+
+          '<div class="app-dir-wrap">'+
+            '<span>Direction:</span>'+
+            '<div class="seg" data-role="scrollDir">'+
+              '<button type="button" data-v="0"'+(dirOv===0?' class="active"':'')+'>Inherit</button>'+
+              '<button type="button" data-v="1"'+(dirOv===1?' class="active"':'')+'>Normal</button>'+
+              '<button type="button" data-v="2"'+(dirOv===2?' class="active"':'')+'>Inverted</button>'+
+            '</div>'+
+          '</div>'+
+          '<button type="button" class="more-trig-btn" data-role="appOvToggle">Button Overrides'+(ovs.length?' <span class="more-trig-badge">'+ovs.length+'</span>':'')+(ovOpen?' ▴':' ▾')+'</button>'+
+        '</div>'+
+        '<div class="app-ov-drawer'+(ovOpen?' open':'')+'" data-role="appOvDrawer"></div>';
+      (function(rule, cardEl){
+        var seg = cardEl.querySelector('[data-role=mode]');
+        seg.addEventListener('click', function(e){
+          var btn = e.target.closest('button'); if(!btn) return;
+          var v = btn.getAttribute('data-v'); rule.mode = v; setSeg(seg, v); sendConfig();
+        });
+        var dirSeg = cardEl.querySelector('[data-role=scrollDir]');
+        var invBox = cardEl.querySelector('[data-role=invert]');
+        invBox.addEventListener('change', function(e){
+          rule.invertScroll = e.target.checked;
+          rule.scrollDirectionOverride = e.target.checked ? 2 : 0;
+          if (dirSeg) setSeg(dirSeg, String(rule.scrollDirectionOverride));
+          sendConfig();
+        });
+        if (dirSeg){
+          dirSeg.addEventListener('click', function(e){
+            var b = e.target.closest('button'); if(!b) return;
+            var dv = parseInt(b.getAttribute('data-v'), 10) || 0;
+            rule.scrollDirectionOverride = dv;
+            rule.invertScroll = (dv === 2);
+            invBox.checked = rule.invertScroll;
+            setSeg(dirSeg, String(dv));
+            sendConfig();
+          });
+        }
+        var speedWrap = cardEl.querySelector('[data-role=speedWrap]');
+        var speedVal = cardEl.querySelector('[data-role=speedVal]');
+        cardEl.querySelector('[data-role=overrideSpeed]').addEventListener('change', function(e){
+          rule.overrideSpeed = e.target.checked;
+          speedWrap.classList.toggle('disabled', !rule.overrideSpeed);
+          sendConfig();
+        });
+        cardEl.querySelector('[data-role=speedScale]').addEventListener('input', function(e){
+          var v = parseFloat(e.target.value);
+          rule.speedScale = v;
+          speedVal.textContent = v.toFixed(2)+'×';
+          sendConfigDebounced();
+        });
+        cardEl.querySelector('[data-role=disableAll]').addEventListener('change', function(e){
+          rule.disableAll = e.target.checked;
+          cardEl.classList.toggle('is-disabled', rule.disableAll);
+          sendConfig();
+        });
+        var ovBtn = cardEl.querySelector('[data-role=appOvToggle]');
+        var ovDrawer = cardEl.querySelector('[data-role=appOvDrawer]');
+        if (ovBtn){
+          ovBtn.addEventListener('click', function(){
+            var key = String(rule.processName || '');
+            openAppOverrides[key] = !openAppOverrides[key];
+            renderApps();
+          });
+        }
+        if (ovDrawer && openAppOverrides[String(rule.processName || '')]){
+          renderAppButtonOverridesDrawer(ovDrawer, rule);
+        }
+        cardEl.querySelector('.del-btn').addEventListener('click', function(){
+          var idx = state.config.appRules.indexOf(rule);
+          if (idx>=0) state.config.appRules.splice(idx,1);
+          renderApps(); sendConfig();
+        });
+      })(r, card);
+      list.appendChild(card);
+    }
+  }
+
+  function renderAppButtonOverridesDrawer(drawer, rule){
+    rule.buttonOverrides = rule.buttonOverrides || [];
+    var globalBtns = state.config.buttons || [];
+    var availOpts = '';
+    for (var i=0;i<globalBtns.length;i++){
+      var gb = globalBtns[i];
+      if (!gb) continue;
+      var exists = false;
+      for (var k=0;k<rule.buttonOverrides.length;k++){
+        if (Number(rule.buttonOverrides[k].buttonId) === Number(gb.buttonId)){ exists = true; break; }
+      }
+      if (!exists){
+        availOpts += '<option value="'+gb.buttonId+'">'+escapeHtml(gb.displayName)+'</option>';
+      }
+    }
+    var html = '<div class="app-ov-add">'+
+      '<select data-role="addOvSel">'+(availOpts || '<option value="">All buttons already overridden</option>')+'</select>'+
+      '<button type="button" class="mini-action-btn" data-role="addOvBtn"'+(availOpts?'':' disabled')+'>+ Override Button</button>'+
+    '</div>';
+    for (var j=0;j<rule.buttonOverrides.length;j++){
+      var ov = rule.buttonOverrides[j];
+      html += '<div class="app-ov-item" data-ov-idx="'+j+'">'+
+        '<div class="app-ov-item-head"><span>'+escapeHtml(ov.displayName || ('Button '+ov.buttonId))+'</span>'+
+        '<button type="button" class="sc-clear" data-ov-del="'+j+'" title="Remove override">×</button></div>'+
+        '<div class="app-ov-grid">'+
+          '<div class="dd-group"><span class="dl">Click</span><select data-ov-idx="'+j+'" data-ov-k="clickAction">'+optionsHtmlForSlot('click', ov.clickAction)+'</select></div>'+
+          '<div class="dd-group"><span class="dl">Scroll</span><select data-ov-idx="'+j+'" data-ov-k="scrollAction">'+optionsHtmlForSlot('scroll', ov.scrollAction)+'</select></div>'+
+          '<div class="dd-group"><span class="dl">Drag</span><select data-ov-idx="'+j+'" data-ov-k="dragAction">'+optionsHtmlForSlot('drag', ov.dragAction)+'</select></div>'+
+        '</div>'+
+      '</div>';
+    }
+    if (!rule.buttonOverrides.length){
+      html += '<div style="font-size:11.5px;color:var(--text-faint);padding:2px 0;">Uses global button remaps. Add a button above to customize it for this app.</div>';
+    }
+    drawer.innerHTML = html;
+
+    var addBtn = drawer.querySelector('[data-role="addOvBtn"]');
+    var addSel = drawer.querySelector('[data-role="addOvSel"]');
+    if (addBtn && addSel){
+      addBtn.addEventListener('click', function(){
+        var bid = parseInt(addSel.value, 10);
+        if (!bid) return;
+        var base = findButtonById(bid);
+        var clone = base ? JSON.parse(JSON.stringify(base)) : { buttonId: bid, cid: 0, displayName: 'Button '+bid, clickAction:'DefaultPassThrough', scrollAction:'None', dragAction:'None' };
+        rule.buttonOverrides.push(clone);
+        renderApps(); sendConfig();
+      });
+    }
+    var ovSels = drawer.querySelectorAll('select[data-ov-k]');
+    for (var s=0;s<ovSels.length;s++){
+      ovSels[s].addEventListener('change', function(ev){
+        var idx = parseInt(ev.target.getAttribute('data-ov-idx'), 10);
+        var key = ev.target.getAttribute('data-ov-k');
+        if (rule.buttonOverrides[idx]){
+          rule.buttonOverrides[idx][key] = ev.target.value;
+          sendConfig();
+        }
+      });
+    }
+    var delBtns = drawer.querySelectorAll('[data-ov-del]');
+    for (var d=0;d<delBtns.length;d++){
+      delBtns[d].addEventListener('click', function(ev){
+        var idx = parseInt(ev.target.getAttribute('data-ov-del'), 10);
+        if (idx >= 0){
+          rule.buttonOverrides.splice(idx, 1);
+          renderApps(); sendConfig();
+        }
+      });
+    }
+  }
+
+  function renderStatus(){
+    var s = state.status;
+    var ok = (s.connected !== undefined) ? !!s.connected : !!s.ready;
+    $('statusDot').className = 'status-dot ' + (ok ? 'green' : 'amber');
+    $('statusText').textContent = s.summary || (ok ? 'Virtual Touchpad Ready' : 'Not Ready');
+  }
+
+  // ---- SHIPPING CARDS RENDERING ----
+  var shipFeedbackTimers = {};
+  function showShipFeedback(elId, txt, isErr){
+    var el = $(elId);
+    if (!el) return;
+    el.textContent = txt || '';
+    el.className = 'ship-feedback' + (isErr ? ' err' : '');
+    if (shipFeedbackTimers[elId]) clearTimeout(shipFeedbackTimers[elId]);
+    if (txt) {
+      shipFeedbackTimers[elId] = setTimeout(function(){
+        if ($(elId)) $(elId).textContent = '';
+      }, 7000);
+    }
+  }
+
+  function formatUtcShort(iso){
+    if (!iso) return '';
+    try {
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) return '';
+      return 'Last checked ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch(e) {
+      return '';
+    }
+  }
+
+  function renderUpdates(){
+    var u = state.updateStatus || {};
+    var c = state.config || {};
+    var ver = u.currentVersion || state.appVersion || '1.0.0';
+    if ($('updVersionPill')) $('updVersionPill').textContent = 'v' + ver;
+
+    var ch = (u.channel || c.updateChannel || 'stable').toLowerCase() === 'beta' ? 'beta' : 'stable';
+    if ($('segUpdateChannel')) setSeg($('segUpdateChannel'), ch);
+
+    var autoChk = (u.autoCheckEnabled !== undefined) ? !!u.autoCheckEnabled : (c.autoCheckUpdates !== false);
+    if ($('togAutoCheckUpdates')) $('togAutoCheckUpdates').checked = autoChk;
+
+    var inp = $('inpCustomAppcastUrl');
+    if (inp && document.activeElement !== inp) {
+      inp.value = (u.customAppcastUrl !== undefined && u.customAppcastUrl !== null) ? u.customAppcastUrl : (c.customAppcastUrl || '');
+    }
+
+    var st = String(u.state || 'Idle');
+    var badge = $('updStateBadge');
+    if (badge) {
+      var bText = st;
+      var bCls = 'ship-badge';
+      if (st === 'UpToDate') { bText = 'Up to Date'; bCls += ' is-ok'; }
+      else if (st === 'Available') { bText = 'Update Available'; bCls += ' is-info'; }
+      else if (st === 'ReadyToInstall') { bText = 'Ready to Install'; bCls += ' is-ok'; }
+      else if (st === 'Checking') { bText = 'Checking…'; bCls += ' is-info'; }
+      else if (st === 'Downloading') { bText = 'Downloading…'; bCls += ' is-info'; }
+      else if (st === 'Verifying') { bText = 'Verifying…'; bCls += ' is-info'; }
+      else if (st === 'Installing') { bText = 'Installing…'; bCls += ' is-warn'; }
+      else if (st === 'Error') { bText = 'Error'; bCls += ' is-err'; }
+      else { bText = u.feedConfigured ? 'Idle' : 'No Feed Set'; }
+      badge.textContent = bText;
+      badge.className = bCls;
+    }
+
+    var msgEl = $('updStatusMsg');
+    if (msgEl) {
+      if (u.message) {
+        msgEl.textContent = u.message;
+      } else if (!u.feedConfigured) {
+        msgEl.textContent = 'Configure a custom appcast URL under Advanced to enable updates.';
+      } else {
+        msgEl.textContent = 'Mac Mouse Fix v' + ver + ' (' + (ch === 'beta' ? 'Beta' : 'Stable') + ' channel).';
+      }
+    }
+    if ($('updLastChecked')) {
+      $('updLastChecked').textContent = formatUtcShort(u.lastCheckedUtc);
+    }
+
+    var downloading = (st === 'Downloading' || st === 'Verifying');
+    var progWrap = $('updProgressWrap');
+    if (progWrap) {
+      progWrap.classList.toggle('show', downloading);
+      var pct = Math.max(0, Math.min(100, Math.round((Number(u.downloadProgress) || 0) * 100)));
+      if ($('updProgressFill')) $('updProgressFill').style.width = pct + '%';
+      if ($('updProgressPct')) $('updProgressPct').textContent = (st === 'Verifying') ? 'Verifying SHA-256…' : (pct + '%');
+    }
+
+    var avail = u.available || null;
+    var notesBox = $('updNotesBox');
+    if (notesBox) {
+      var showNotes = !!(avail && (avail.version || avail.releaseNotes));
+      notesBox.classList.toggle('show', showNotes);
+      if (showNotes) {
+        if ($('updNotesTitle')) $('updNotesTitle').textContent = 'Version ' + (avail.version || '') + (avail.channel ? (' (' + avail.channel + ')') : '');
+        if ($('updNotesText')) $('updNotesText').textContent = avail.releaseNotes || 'No release notes provided for this build.';
+      }
+    }
+
+    var btnCheck = $('btnCheckUpdates');
+    var btnInstall = $('btnInstallUpdate');
+    var btnCancel = $('btnCancelUpdate');
+    if (btnCheck) {
+      btnCheck.disabled = (st === 'Checking' || downloading || st === 'Installing');
+    }
+    if (btnInstall) {
+      var canInstall = (st === 'Available' || st === 'ReadyToInstall');
+      btnInstall.style.display = canInstall ? '' : 'none';
+      btnInstall.textContent = (st === 'ReadyToInstall') ? 'Install Now & Restart' : 'Download & Install';
+    }
+    if (btnCancel) {
+      btnCancel.style.display = downloading ? '' : 'none';
+    }
+  }
+
+  function friendlyBackendLabel(name, connected){
+    var b = String(name || '');
+    if (b === 'SyntheticTouchpad') return 'Zero-Driver Trackpad (Win11 Native)';
+    if (b === 'usbip-win2') return 'USB/IP Signed Trackpad (Zero-Test-Mode)';
+    if (b === 'MmfVhfPtp') return 'KMDF VHF Driver (Test Mode)';
+    if (connected) return '1:1 Precision Touchpad';
+    return 'Smooth Wheel Fallback';
+  }
+
+  var pendingBackendTarget = '';
+  var pendingBackendTimer = null;
+
+  function beginBackendSwitch(target, msg){
+    pendingBackendTarget = String(target || '').toLowerCase();
+    if (pendingBackendTimer) {
+      clearTimeout(pendingBackendTimer);
+      pendingBackendTimer = null;
+    }
+    pendingBackendTimer = setTimeout(function(){
+      if (pendingBackendTarget) {
+        pendingBackendTarget = '';
+        pendingBackendTimer = null;
+        showShipFeedback('ptpBackendHint', 'Switch taking longer than expected. Click Refresh Status to check active backend.', true);
+      }
+    }, 15000);
+    showShipFeedback('ptpBackendHint', msg, false);
+  }
+
+  function requestBackendSwitch(backend, msg){
+    var v = String(backend || 'auto').toLowerCase();
+    var changed = (String(state.config.ptpBackend || 'auto').toLowerCase() !== v);
+    state.config.ptpBackend = v;
+    if ($('selPtpBackend')) $('selPtpBackend').value = v;
+    if (changed) {
+      post({ type: 'updateConfig', config: state.config, forceReopen: true });
+    } else {
+      post({ type: 'forceReopenPtpBackend', backend: v });
+    }
+    beginBackendSwitch(v, msg);
+  }
+
+  function renderDriver(){
+    var d = state.driverStatus || {};
+    var c = state.config || {};
+    var st = state.status || {};
+    var rec = String(d.recommendation || 'DisableSecureBootGuide');
+    var reqBackend = String(c.ptpBackend || 'auto').toLowerCase();
+    var activeBackend = d.activeBackend || st.activePtpBackend || '';
+    var wheelSelected = (reqBackend === 'wheel');
+    var backendLabel = wheelSelected
+      ? 'Smooth Wheel Only (Selected by User)'
+      : friendlyBackendLabel(activeBackend, !!d.ptpConnected);
+
+    if ($('drvBackendBadge')) {
+      $('drvBackendBadge').textContent = backendLabel;
+    }
+    if ($('selPtpBackend') && document.activeElement !== $('selPtpBackend')) {
+      $('selPtpBackend').value = c.ptpBackend || 'auto';
+    }
+
+    if ($('drvDotDriver') && $('drvValDriver')) {
+      if (wheelSelected) {
+        $('drvDotDriver').className = 'drv-dot blue';
+        $('drvValDriver').textContent = 'Disabled (Wheel Only)';
+      } else if (d.ptpConnected) {
+        $('drvDotDriver').className = 'drv-dot green';
+        if (activeBackend === 'SyntheticTouchpad') {
+          $('drvValDriver').textContent = 'Zero-Driver (Win11)';
+        } else if (activeBackend === 'usbip-win2') {
+          $('drvValDriver').textContent = 'USB/IP Signed';
+        } else {
+          $('drvValDriver').textContent = 'Active (1:1 PTP)';
+        }
+      } else if (d.syntheticSupported) {
+        $('drvDotDriver').className = 'drv-dot blue';
+        $('drvValDriver').textContent = 'Win11 API Available';
+      } else if (d.usbipDriverAvailable) {
+        $('drvDotDriver').className = 'drv-dot blue';
+        $('drvValDriver').textContent = 'USB/IP Installed';
+      } else if (d.ptpDevicePresent) {
+        $('drvDotDriver').className = 'drv-dot amber';
+        $('drvValDriver').textContent = 'Installed (Inactive)';
+      } else {
+        $('drvDotDriver').className = 'drv-dot amber';
+        $('drvValDriver').textContent = 'Not Installed';
+      }
+    }
+    if ($('drvDotTestSign') && $('drvValTestSign')) {
+      $('drvDotTestSign').className = 'drv-dot ' + (d.testSigningEnabled ? 'green' : 'amber');
+      $('drvValTestSign').textContent = d.testSigningEnabled ? 'ON' : 'OFF';
+    }
+    if ($('drvDotSecureBoot') && $('drvValSecureBoot')) {
+      $('drvDotSecureBoot').className = 'drv-dot ' + (d.secureBootEnabled ? 'amber' : 'green');
+      $('drvValSecureBoot').textContent = d.secureBootEnabled ? 'ON' : 'OFF';
+    }
+    if ($('drvDotEngine') && $('drvValEngine')) {
+      var mode = c.defaultScrollMode || 'Ptp';
+      if (mode === 'Native') {
+        $('drvDotEngine').className = 'drv-dot';
+        $('drvValEngine').textContent = 'System Native';
+      } else if (wheelSelected) {
+        $('drvDotEngine').className = 'drv-dot blue';
+        $('drvValEngine').textContent = 'Smooth Wheel Only';
+      } else if (mode === 'Ptp' && d.ptpConnected) {
+        $('drvDotEngine').className = 'drv-dot green';
+        $('drvValEngine').textContent = (activeBackend === 'SyntheticTouchpad')
+          ? 'Win11 Native PTP'
+          : (activeBackend === 'usbip-win2' ? 'Signed USB/IP PTP' : '1:1 Trackpad');
+      } else {
+        $('drvDotEngine').className = 'drv-dot blue';
+        $('drvValEngine').textContent = 'SmoothWheel';
+      }
+    }
+
+    var box = $('drvGuideBox');
+    var titleEl = $('drvGuideTitle');
+    var descEl = $('drvGuideDesc');
+    var actionsEl = $('drvGuideActions');
+    var confirmBox = $('drvRebootConfirm');
+    var sbSteps = $('drvSecureBootSteps');
+    if (!box || !titleEl || !descEl || !actionsEl) return;
+
+    box.className = 'drv-guide-box';
+    if (confirmBox) confirmBox.classList.remove('show');
+    if (sbSteps) sbSteps.style.display = 'none';
+    actionsEl.innerHTML = '';
+
+    var usedUsbipBtn = false;
+    var usedVhfBtn = false;
+
+    if (wheelSelected) {
+      box.className = 'drv-guide-box is-info';
+      titleEl.textContent = 'Smooth Wheel Only (Selected by User)';
+      descEl.textContent = 'Precision Touchpad injection is paused by your Trackpad Engine selection. Switch Trackpad Engine back to Auto or any driver backend above to re-enable 1:1 trackpad scrolling live.';
+    } else if (rec === 'Ready') {
+      box.className = 'drv-guide-box is-ready';
+      titleEl.textContent = '\u2713 ' + backendLabel + ' is active.';
+      descEl.textContent = d.detailText || 'Native 1:1 smooth scrolling and trackpad gestures are active.';
+      if (activeBackend !== 'SyntheticTouchpad' && activeBackend !== 'usbip-win2') {
+        var reinstallBtn = document.createElement('button');
+        reinstallBtn.type = 'button';
+        reinstallBtn.id = 'btnReinstallDriver';
+        reinstallBtn.className = 'btn-ghost';
+        reinstallBtn.textContent = 'Reinstall Driver';
+        reinstallBtn.addEventListener('click', function(){
+          showShipFeedback('drvFeedbackMsg', 'Requesting administrator permission (UAC)\u2026', false);
+          post({ type: 'installDriverElevated' });
+        });
+        actionsEl.appendChild(reinstallBtn);
+        usedVhfBtn = true;
+      }
+    } else if (rec === 'InstallDriverNow') {
+      box.className = 'drv-guide-box is-info';
+      titleEl.textContent = d.summaryText || 'Ready to Install 1:1 Trackpad Driver';
+      descEl.textContent = d.detailText || 'Windows Test Signing is active. Click below to trust the driver certificate and install the Virtual Precision Touchpad driver (Windows will show a UAC administrator prompt).';
+      var instBtn = document.createElement('button');
+      instBtn.type = 'button';
+      instBtn.id = 'btnInstallDriver';
+      instBtn.className = 'btn-primary';
+      instBtn.textContent = 'Trust Cert & Install Trackpad Driver';
+      instBtn.addEventListener('click', function(){
+        showShipFeedback('drvFeedbackMsg', 'Requesting administrator permission (UAC)...', false);
+        post({ type: 'installDriverElevated' });
+      });
+      actionsEl.appendChild(instBtn);
+      usedVhfBtn = true;
+    } else if (rec === 'EnableTestModeAndReboot') {
+      box.className = 'drv-guide-box is-info';
+      titleEl.textContent = d.summaryText || 'Enable Windows Test Mode to Unlock 1:1 Trackpad Driver';
+      descEl.textContent = (d.detailText || 'Secure Boot is OFF, so you can enable Windows Test Mode and schedule driver installation for the next restart.') + ' SmoothWheel scrolling works right now without rebooting.';
+      var rbBtn = document.createElement('button');
+      rbBtn.type = 'button';
+      rbBtn.id = 'btnEnableTestModeReboot';
+      rbBtn.className = 'btn-primary';
+      rbBtn.textContent = 'Enable Test Mode & Reboot to Install';
+      rbBtn.addEventListener('click', function(){
+        if (confirmBox) confirmBox.classList.add('show');
+      });
+      var laterBtn = document.createElement('button');
+      laterBtn.type = 'button';
+      laterBtn.id = 'btnEnableTestModeLater';
+      laterBtn.className = 'btn-ghost';
+      laterBtn.textContent = 'Enable Test Mode (Reboot Later)';
+      laterBtn.addEventListener('click', function(){
+        if (confirmBox) confirmBox.classList.remove('show');
+        showShipFeedback('drvFeedbackMsg', 'Requesting administrator permission (UAC)...', false);
+        post({ type: 'enableTestModeElevated', reboot: false });
+      });
+      actionsEl.appendChild(rbBtn);
+      actionsEl.appendChild(laterBtn);
+      usedVhfBtn = true;
+    } else if (rec === 'DisableSecureBootGuide') {
+      box.className = 'drv-guide-box';
+      titleEl.textContent = 'Running in SmoothWheel Mode (Secure Boot is ON)';
+      descEl.textContent = d.detailText || 'SmoothWheel mode works immediately without a kernel driver. To use the test-signed 1:1 Precision Touchpad driver, disable Secure Boot in UEFI firmware settings first.';
+      if (sbSteps) sbSteps.style.display = 'block';
+    } else {
+      box.className = 'drv-guide-box';
+      titleEl.textContent = d.summaryText || 'Driver Package Not Found (SmoothWheel Mode Active)';
+      descEl.textContent = d.detailText || 'SmoothWheel scrolling works without the kernel driver. Reinstall the full Mac Mouse Fix Windows package to include the 1:1 trackpad driver files.';
+    }
+
+    // ---- Optional Driver Backends (always visible even when Zero-Driver is active) ----
+    var usbipBadge = $('drvOptUsbipBadge');
+    var usbipDesc = $('drvOptUsbipDesc');
+    var usbipActs = $('drvOptUsbipActions');
+    if (usbipBadge && usbipDesc && usbipActs) {
+      usbipActs.innerHTML = '';
+      if (activeBackend === 'usbip-win2') {
+        usbipBadge.className = 'drv-opt-badge active';
+        usbipBadge.textContent = 'Active';
+        usbipDesc.textContent = 'Microsoft-signed virtual USB trackpad is currently active (Secure Boot ON, Test Mode OFF).';
+      } else if (d.usbipDriverAvailable) {
+        usbipBadge.className = 'drv-opt-badge ok';
+        usbipBadge.textContent = 'Installed';
+        usbipDesc.textContent = 'Installed and ready. Works with Secure Boot ON and Test Mode OFF.';
+        var useUsbipBtn = document.createElement('button');
+        useUsbipBtn.type = 'button';
+        useUsbipBtn.id = 'btnUseUsbipDriver';
+        useUsbipBtn.className = 'mini-action-btn';
+        useUsbipBtn.textContent = 'Use USB/IP Driver';
+        useUsbipBtn.addEventListener('click', function(){
+          requestBackendSwitch('usbip', 'Switching live to usbip-win2...');
+        });
+        usbipActs.appendChild(useUsbipBtn);
+      } else if (d.usbipFilesPresent) {
+        usbipBadge.className = 'drv-opt-badge muted';
+        usbipBadge.textContent = 'Not Installed';
+        usbipDesc.textContent = 'Bundled Microsoft-signed virtual USB trackpad. Optional install with Secure Boot ON.';
+        var instUsbipBtn = document.createElement('button');
+        instUsbipBtn.type = 'button';
+        if (!usedUsbipBtn) instUsbipBtn.id = 'btnInstallUsbipDriver';
+        instUsbipBtn.className = 'mini-action-btn ghost';
+        instUsbipBtn.textContent = 'Install Signed USB/IP Driver (No Test Mode)';
+        instUsbipBtn.addEventListener('click', function(){
+          showShipFeedback('drvFeedbackMsg', 'Requesting administrator permission (UAC) for usbip2_ude...', false);
+          post({ type: 'installUsbipDriverElevated' });
+        });
+        usbipActs.appendChild(instUsbipBtn);
+      } else {
+        usbipBadge.className = 'drv-opt-badge muted';
+        usbipBadge.textContent = 'Not Bundled';
+        usbipDesc.textContent = 'The optional usbip2_ude package is not present in this installation.';
+      }
+    }
+
+    var vhfBadge = $('drvOptVhfBadge');
+    var vhfDesc = $('drvOptVhfDesc');
+    var vhfActs = $('drvOptVhfActions');
+    if (vhfBadge && vhfDesc && vhfActs) {
+      vhfActs.innerHTML = '';
+      if (activeBackend === 'MmfVhfPtp') {
+        vhfBadge.className = 'drv-opt-badge active';
+        vhfBadge.textContent = 'Active';
+        vhfDesc.textContent = 'Kernel-mode VHF Precision Touchpad driver is currently active.';
+      } else if (d.testSigningEnabled && (d.driverFilesPresent || d.ptpDevicePresent)) {
+        vhfBadge.className = 'drv-opt-badge ok';
+        vhfBadge.textContent = d.ptpDevicePresent ? 'Installed' : 'Ready to Install';
+        vhfDesc.textContent = 'Windows Test Mode is ON. Optional kernel-mode VHF Precision Touchpad backend.';
+        if (!usedVhfBtn && d.driverFilesPresent) {
+          var instVhfBtn = document.createElement('button');
+          instVhfBtn.type = 'button';
+          instVhfBtn.id = 'btnInstallDriver';
+          instVhfBtn.className = 'mini-action-btn ghost';
+          instVhfBtn.textContent = 'Install / Reinstall KMDF Driver';
+          instVhfBtn.addEventListener('click', function(){
+            showShipFeedback('drvFeedbackMsg', 'Requesting administrator permission (UAC)...', false);
+            post({ type: 'installDriverElevated' });
+          });
+          vhfActs.appendChild(instVhfBtn);
+        }
+        if (d.ptpDevicePresent) {
+          var useVhfBtn = document.createElement('button');
+          useVhfBtn.type = 'button';
+          useVhfBtn.id = 'btnUseVhfDriver';
+          useVhfBtn.className = 'mini-action-btn';
+          useVhfBtn.textContent = 'Use KMDF Driver';
+          useVhfBtn.addEventListener('click', function(){
+            requestBackendSwitch('vhf', 'Switching live to MmfVhfPtp...');
+          });
+          vhfActs.appendChild(useVhfBtn);
+        }
+      } else if (!d.testSigningEnabled && !d.secureBootEnabled && d.driverFilesPresent) {
+        vhfBadge.className = 'drv-opt-badge muted';
+        vhfBadge.textContent = 'Test Mode OFF';
+        vhfDesc.textContent = 'Secure Boot is OFF. Enable Windows Test Mode if you want to use the optional KMDF VHF driver.';
+        if (!usedVhfBtn) {
+          var tmBtn = document.createElement('button');
+          tmBtn.type = 'button';
+          tmBtn.id = 'btnEnableTestModeReboot';
+          tmBtn.className = 'mini-action-btn ghost';
+          tmBtn.textContent = 'Enable Test Mode for KMDF Driver';
+          tmBtn.addEventListener('click', function(){
+            if (confirmBox) confirmBox.classList.add('show');
+          });
+          vhfActs.appendChild(tmBtn);
+        }
+      } else if (d.secureBootEnabled) {
+        vhfBadge.className = 'drv-opt-badge muted';
+        vhfBadge.textContent = 'Secure Boot ON';
+        vhfDesc.textContent = 'KMDF driver requires Test Mode (Secure Boot OFF) -- use Zero-Driver or Signed USB/IP instead.';
+      } else {
+        vhfBadge.className = 'drv-opt-badge muted';
+        vhfBadge.textContent = 'Not Bundled';
+        vhfDesc.textContent = 'The optional MmfVhfPtp driver package is not present in this installation.';
+      }
+    }
+  }
+
+  function renderTelemetry(){
+    var t = state.telemetryStatus || {};
+    var c = state.config || {};
+    var enabled = (t.enabled !== undefined) ? !!t.enabled : (c.telemetryEnabled !== false);
+    if ($('togTelemetryEnabled')) $('togTelemetryEnabled').checked = enabled;
+
+    var uuid = t.uuid || '';
+    if ($('telUuidPill')) {
+      $('telUuidPill').textContent = enabled ? (uuid || 'Pending…') : '(Disabled)';
+    }
+    if ($('btnCopyTelUuid')) {
+      $('btnCopyTelUuid').disabled = !enabled || !uuid;
+    }
+
+    var inp = $('inpTelEndpointUrl');
+    if (inp && document.activeElement !== inp) {
+      inp.value = (t.endpointUrl !== undefined && t.endpointUrl !== null) ? t.endpointUrl : (c.telemetryEndpointUrl || '');
+    }
+
+    var statsEl = $('telStatsLine');
+    if (statsEl) {
+      var parts = [];
+      parts.push(t.endpointConfigured ? 'Endpoint configured' : 'Local only (no endpoint URL set)');
+      parts.push('Queued: ' + (t.queuedCount || 0));
+      parts.push('Sent: ' + (t.sentEvents || 0));
+      if (t.lastError) parts.push('Last error: ' + t.lastError);
+      statsEl.textContent = parts.join(' · ');
+    }
+  }
+
+  function renderDiagnosticsResult(){
+    var res = state.diagnosticsResult;
+    var banner = $('diagResultBanner');
+    var txtEl = $('diagResultText');
+    var revealBtn = $('btnRevealDiag');
+    if (!banner || !txtEl) return;
+    if (!res) {
+      banner.classList.remove('show');
+      return;
+    }
+    banner.classList.add('show');
+    banner.classList.toggle('err', res.ok === false);
+    if (res.ok) {
+      txtEl.innerHTML = '<strong>' + escapeHtml(res.message || 'Diagnostics exported.') + '</strong><br>' + escapeHtml(res.path || '');
+      if (revealBtn) revealBtn.style.display = res.path ? '' : 'none';
+    } else {
+      txtEl.textContent = res.message || 'Diagnostics export failed.';
+      if (revealBtn) revealBtn.style.display = 'none';
+    }
+  }
+  function renderLogiNote(){
+    var el = $('logiNote');
+    var note = state.status.logitechNote || '';
+    if (note){
+      el.textContent = note;
+      el.className = 'note' + (note.indexOf('Connected:') === 0 ? ' note-active' : (note.indexOf('asleep') >= 0 ? ' note-asleep' : ''));
+      el.style.display='block';
+    } else {
+      el.className = 'note';
+      el.style.display='none';
+    }
+  }
+  function renderCapture(){
+    var dz = $('dropzone');
+    dz.classList.toggle('armed', state.captureArmed);
+    $('dzTitle').textContent = state.captureArmed ? 'Listening…' : 'Capture a Button';
+    $('dzSub').textContent = state.captureArmed ? 'Press any extra mouse button — Esc to cancel' : 'Click, then press any extra mouse button';
+  }
+
+  // ---- CURVES ----
+  function pathFromPoints(pts, close){
+    if (!pts.length) return '';
+    var d = 'M '+pts[0][0].toFixed(1)+' '+pts[0][1].toFixed(1);
+    for (var i=1;i<pts.length;i++){
+      var p0 = pts[i-1], p1 = pts[i];
+      var cx = (p0[0]+p1[0])/2;
+      d += ' C '+cx.toFixed(1)+' '+p0[1].toFixed(1)+' '+cx.toFixed(1)+' '+p1[1].toFixed(1)+' '+p1[0].toFixed(1)+' '+p1[1].toFixed(1);
+    }
+    if (close) d += ' L 200 110 L 0 110 Z';
+    return d;
+  }
+  function normPoints(arr){
+    var n = arr && arr.length ? arr.length : 0;
+    var pts = [];
+    if (n < 2){
+      for (var k=0;k<=20;k++){ var t=k/20; pts.push([t*200, 110 - t*t*96 - 6]); }
+      return pts;
+    }
+    var max = 0, min = Infinity;
+    for (var i=0;i<n;i++){ if(arr[i]>max)max=arr[i]; if(arr[i]<min)min=arr[i]; }
+    var range = (max-min)||1;
+    for (var j=0;j<n;j++){
+      var x = (j/(n-1))*200;
+      var y = 104 - ((arr[j]-min)/range)*98;
+      pts.push([x,y]);
+    }
+    return pts;
+  }
+  function renderCurve(svgId, arr){
+    var svg = $(svgId);
+    var pts = normPoints(arr);
+    var gradId = svgId + 'Grad';
+    var grad = '<defs><linearGradient id="'+gradId+'" x1="0" y1="0" x2="0" y2="1">'+
+      '<stop offset="0%" stop-color="var(--accent)" stop-opacity="0.35"/>'+
+      '<stop offset="100%" stop-color="var(--accent)" stop-opacity="0.02"/></linearGradient></defs>';
+    var grid='';
+    for (var g=1;g<4;g++){ var gy=g*27.5; grid+='<line class="curve-grid-line" x1="0" y1="'+gy+'" x2="200" y2="'+gy+'"/>'; }
+    svg.innerHTML = grad + grid +
+      '<path class="curve-fill" fill="url(#'+gradId+')" d="'+pathFromPoints(pts,true)+'"/>'+
+      '<path class="curve-line" d="'+pathFromPoints(pts,false)+'"/>';
+  }
+  function renderCurves(){
+    renderCurve('curveAccel', state.curves.acceleration || state.curves.accel);
+    renderCurve('curveDecay', state.curves.decay);
+  }
+
+  // ---- ZONES ----
+  // Canonical zone -> label map. Keep in sync with the C# MapActivityToButtonId:
+  // Win32 XBUTTON1=4=Back, XBUTTON2=5=Forward.
+  var ZONE_NAMES = {
+    '3': 'Middle Click',
+    '4': 'Back Button',
+    '5': 'Forward Button',
+    '6': 'Tilt Wheel Left',
+    '7': 'Tilt Wheel Right',
+    '8': 'Thumb / Gesture Button'
+  };
+  function zoneEl(buttonId){ return document.querySelector('.mz[data-zone="'+buttonId+'"]'); }
+  var captionTimer = null;
+  function showCaption(buttonId, sticky){
+    var cap = $('mzCaption'); if(!cap) return;
+    var name = ZONE_NAMES[String(buttonId)];
+    if (!name){ hideCaption(); return; }
+    cap.textContent = name; cap.style.opacity = '1';
+    if (captionTimer){ clearTimeout(captionTimer); captionTimer = null; }
+    if (sticky){ captionTimer = setTimeout(hideCaption, 2400); }
+  }
+  function hideCaption(){
+    var cap = $('mzCaption'); if(!cap) return;
+    cap.style.opacity = '0';
+    if (captionTimer){ clearTimeout(captionTimer); captionTimer = null; }
+  }
+  function pulseZone(buttonId){
+    var el = zoneEl(buttonId); if(!el) return;
+    el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse');
+    showCaption(buttonId, true);
+    setTimeout(function(){ el.classList.remove('pulse'); }, 750);
+  }
+  function lightZone(buttonId, on){
+    var el = zoneEl(buttonId); if(!el) return;
+    el.classList.add('active');
+    setTimeout(function(){ el.classList.remove('active'); }, 2400);
+  }
+
+  // ---- CAPTURE HIGHLIGHT ----
+  function highlightCaptured(buttonId, name){
+    renderButtons();
+    var card = document.querySelector('.btn-card[data-bid="'+buttonId+'"]');
+    if (card){
+      card.scrollIntoView({ behavior:'smooth', block:'center' });
+      card.classList.add('highlight');
+      setTimeout(function(){ card.classList.remove('highlight'); }, 2400);
+    }
+    setFlash('Added: ' + (name||'button'));
+  }
+  var flashTimer=null;
+  function setFlash(txt){
+    var el = $('dzFlash'); el.textContent = txt; el.style.opacity='1';
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = setTimeout(function(){ el.style.opacity='0'; }, 3000);
+  }
+  var liveTimer=null;
+  function flashLive(label){
+    var dot = $('liveDot'), ft = $('footerText');
+    dot.classList.add('live'); ft.textContent = label || 'Button pressed';
+    if (liveTimer) clearTimeout(liveTimer);
+    liveTimer = setTimeout(function(){ dot.classList.remove('live'); ft.textContent='Saved automatically'; }, 1400);
+  }
+
+  function escapeHtml(s){
+    return String(s==null?'':s).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+  // ---- LIVE INPUT DEBUG MODE ----
+  function badgeClassFor(b){
+    if (b === 'DIVERTED') return 'b-diverted';
+    if (b === 'PTP SCROLL') return 'b-ptp';
+    if (b === 'SMOOTH WHEEL') return 'b-sw';
+    if (b === 'CHORD / DRAG') return 'b-chord';
+    if (b === 'PASSTHROUGH') return 'b-pass';
+    if (b === 'HID++ WAKE') return 'b-wake';
+    if (b === 'HID++ SLEEP') return 'b-sleep';
+    if (b === 'UNDIVERTED') return 'b-warn';
+    return 'b-swallow';
+  }
+  function setDebugListening(on, isUserToggle){
+    debugState.listening = !!on;
+    if (isUserToggle) debugState.userPaused = !on;
+    renderDebugControls();
+    post({ type: 'setDebugStream', enabled: !!on });
+  }
+  function renderDebugControls(){
+    var btn = $('dbgCapToggle');
+    var lbl = $('dbgCapLabel');
+    var dot = $('debugNavDot');
+    if (btn) btn.classList.toggle('live', !!debugState.listening);
+    if (lbl) lbl.textContent = debugState.listening ? 'Listening' : 'Paused';
+    if (dot) dot.classList.toggle('on', !!debugState.listening);
+  }
+  function renderDebugSnapshot(){
+    var s = debugState.snapshot;
+    var st = debugState.stats || { total:0, modified:0, passThrough:0, dropped:0 };
+    if ($('dbgCntTotal')) $('dbgCntTotal').textContent = String(st.total || 0);
+    if ($('dbgCntMod')) $('dbgCntMod').textContent = String(st.modified || 0);
+    if ($('dbgCntPass')) $('dbgCntPass').textContent = String(st.passThrough || 0);
+    if ($('dbgCntDrop')) $('dbgCntDrop').textContent = String(st.dropped || 0);
+    if (!s) return;
+    var hDot = $('dbgHidppDot');
+    var hTitle = $('dbgHidppTitle');
+    var hSub = $('dbgHidppSub');
+    var cids = s.divertedCids || [];
+    if (s.hidppState === 'active') {
+      hDot.className = 'dbg-pill-dot green';
+      hTitle.textContent = 'Active: ' + (cids.length ? cids.join(', ') : 'Diverted');
+    } else if (s.hidppState === 'asleep') {
+      hDot.className = 'dbg-pill-dot amber';
+      hTitle.textContent = 'Receiver Ready — Mouse Asleep (Auto-Wake)';
+    } else if (s.hidppState === 'receiver_empty') {
+      hDot.className = 'dbg-pill-dot';
+      hTitle.textContent = 'Receiver Open (No Active Mouse)';
+    } else {
+      hDot.className = 'dbg-pill-dot';
+      hTitle.textContent = 'Standard HID';
+    }
+    hSub.textContent = s.hidppNote || 'Auto-activates on movement or click';
+    if (s.hidppNote && s.hidppNote !== state.status.logitechNote) {
+      state.status.logitechNote = s.hidppNote;
+      renderLogiNote();
+    }
+    var pDot = $('dbgPtpDot');
+    var appEl = $('dbgAppMode');
+    var pSub = $('dbgPtpSub');
+    pDot.className = 'dbg-pill-dot ' + (s.ptpConnected ? 'green' : 'amber');
+    var appName = s.activeApp ? s.activeApp : '(Desktop)';
+    appEl.textContent = appName + ' · ' + (s.scrollMode || 'Ptp');
+    var backendPart = s.ptpBackend ? (' · Backend: ' + s.ptpBackend) : '';
+    pSub.textContent = (s.ptpConnected ? 'PTP Driver Connected' : 'SmoothWheel Fallback') + backendPart + (s.enabled ? ' · MMF Enabled' : ' · MMF Paused');
+  }
+  function rowMatchesFilter(r){
+    var f = debugState.filter;
+    if (f === 'all') return true;
+    if (f === 'buttons') return r.category === 'buttons' || r.badge === 'DIVERTED';
+    if (f === 'scroll') return r.category === 'scroll';
+    if (f === 'hidpp') return r.category === 'hidpp';
+    return true;
+  }
+  function buildDebugRowEl(r){
+    var tr = document.createElement('tr');
+    var bCls = badgeClassFor(r.badge);
+    var tipTag = r.tag ? (' (' + r.tag + ')') : '';
+    tr.innerHTML =
+      '<td class="dbg-c-time">' + escapeHtml(r.time) + '</td>' +
+      '<td class="dbg-c-src">' + escapeHtml(r.source) + '</td>' +
+      '<td class="dbg-c-raw" title="' + escapeHtml(r.raw) + '">' + escapeHtml(r.raw) + '</td>' +
+      '<td class="dbg-c-arr">→</td>' +
+      '<td class="dbg-c-mod" title="' + escapeHtml(r.modified + tipTag) + '">' + escapeHtml(r.modified) + '</td>' +
+      '<td class="dbg-c-tag"><span class="dbg-badge ' + bCls + '" title="' + escapeHtml(r.tag || r.badge) + '">' + escapeHtml(r.badge) + '</span></td>';
+    return tr;
+  }
+  function renderDebugTableFull(){
+    var tb = $('dbgTbody');
+    var sc = $('dbgScroll');
+    if (!tb) return;
+    tb.innerHTML = '';
+    var shown = 0;
+    for (var i = 0; i < debugState.rows.length; i++){
+      var r = debugState.rows[i];
+      if (!rowMatchesFilter(r)) continue;
+      tb.appendChild(buildDebugRowEl(r));
+      shown++;
+    }
+    if (shown === 0){
+      tb.innerHTML = '<tr><td colspan="6" class="dbg-empty">Move, scroll, or press any mouse button to inspect raw input vs. modified output in real time.</td></tr>';
+    } else if (sc){
+      sc.scrollTop = sc.scrollHeight;
+    }
+  }
+  function handleDebugBatch(m){
+    if (m.snapshot) debugState.snapshot = m.snapshot;
+    if (m.stats) debugState.stats = m.stats;
+    if (typeof m.enabled === 'boolean') {
+      debugState.listening = m.enabled;
+      renderDebugControls();
+    }
+    renderDebugSnapshot();
+    var evs = m.events || [];
+    if (!evs.length) return;
+    var tb = $('dbgTbody');
+    var sc = $('dbgScroll');
+    var wasAtBottom = sc ? ((sc.scrollHeight - sc.scrollTop - sc.clientHeight) < 36) : true;
+    var hadEmpty = tb && tb.querySelector('.dbg-empty');
+    for (var i = 0; i < evs.length; i++){
+      var r = evs[i];
+      debugState.rows.push(r);
+      if (debugState.rows.length > MAX_DEBUG_ROWS){
+        debugState.rows.shift();
+      }
+      if (tb && rowMatchesFilter(r)){
+        if (hadEmpty){ tb.innerHTML = ''; hadEmpty = null; }
+        tb.appendChild(buildDebugRowEl(r));
+        while (tb.children.length > MAX_DEBUG_ROWS){
+          tb.removeChild(tb.firstChild);
+        }
+      }
+    }
+    if (sc && wasAtBottom && debugState.listening){
+      sc.scrollTop = sc.scrollHeight;
+    }
+  }
+  function copyDebugTrace(){
+    var lines = [];
+    var s = debugState.snapshot;
+    if (s){
+      lines.push('# Mac Mouse Fix Live Input Trace');
+      lines.push('# HID++: ' + s.hidppState + ' | CIDs: ' + ((s.divertedCids || []).join(', ') || 'none') + ' | App: ' + (s.activeApp || 'n/a') + ' | Mode: ' + (s.scrollMode || 'n/a'));
+    }
+    lines.push('Time\tSource\tRaw Input\tModified Output\tBadge\tTag');
+    for (var i = 0; i < debugState.rows.length; i++){
+      var r = debugState.rows[i];
+      if (!rowMatchesFilter(r)) continue;
+      lines.push([r.time, r.source, r.raw, r.modified, r.badge, r.tag || ''].join('\t'));
+    }
+    var txt = lines.join('\n');
+    var ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(txt);
+        ok = true;
+      }
+    } catch(e){}
+    if (!ok){
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = txt;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch(e2){}
+    }
+    var btn = $('dbgCopyBtn');
+    if (btn){
+      btn.textContent = 'Copied!';
+      setTimeout(function(){ btn.textContent = 'Copy Trace'; }, 1500);
+    }
+  }
+
+  // ---- TAB NAV ----
+  function moveGlider(btn){
+    var glider = $('pillGlider');
+    glider.style.width = btn.offsetWidth + 'px';
+    glider.style.transform = 'translateX(' + (btn.offsetLeft - 3) + 'px)';
+  }
+  function activateTab(name){
+    var prev = activeTab;
+    activeTab = name;
+    var btns = $('pillnav').querySelectorAll('button');
+    for (var i=0;i<btns.length;i++){
+      var on = btns[i].getAttribute('data-tab')===name;
+      btns[i].classList.toggle('active', on);
+      if (on) moveGlider(btns[i]);
+    }
+    var panels = document.querySelectorAll('.panel');
+    for (var j=0;j<panels.length;j++){ panels[j].classList.toggle('active', panels[j].id==='panel-'+name); }
+    if (name==='scrolling') renderCurves();
+    if (name==='apps') post({ type: 'getRunningApps' });
+    if (name==='general') {
+      post({ type: 'listProfiles' });
+      post({ type: 'refreshDriverStatus' });
+    }
+    if (name === 'debug' && prev !== 'debug') {
+      if (!debugState.userPaused) {
+        setDebugListening(true, false);
+      } else {
+        post({ type: 'setDebugStream', enabled: false });
+      }
+    } else if (prev === 'debug' && name !== 'debug') {
+      if (debugState.listening) {
+        setDebugListening(false, false);
+      }
+    }
+  }
+  $('pillnav').addEventListener('click', function(e){
+    var b = e.target.closest('button[data-tab]'); if(!b) return;
+    activateTab(b.getAttribute('data-tab'));
+  });
+
+  // ---- WIRE CONTROLS ----
+  $('masterEnable').addEventListener('change', function(e){ state.config.enabled = e.target.checked; sendConfig(); });
+  $('themeBtn').addEventListener('click', function(){
+    state.config.darkMode = !state.config.darkMode;
+    document.documentElement.setAttribute('data-theme', state.config.darkMode?'dark':'light');
+    setSeg($('segTheme'), state.config.darkMode?'dark':'light');
+    renderCurves(); sendConfig();
+  });
+  wireSeg($('segSmoothness'), function(v){ state.config.smoothness=v; updateBounceVisibility(); sendConfig(); });
+  $('togEnableScroll').addEventListener('change', function(e){ state.config.enableScroll=e.target.checked; sendConfig(); });
+  $('togLockPointer').addEventListener('change', function(e){ state.config.lockPointerDuringDrag=e.target.checked; sendConfig(); });
+  $('togTrackpad').addEventListener('change', function(e){ state.config.trackpadSimulation=e.target.checked; sendConfig(); });
+  $('togInvert').addEventListener('change', function(e){ state.config.invertScroll=e.target.checked; sendConfig(); });
+  $('togInvertDrag').addEventListener('change', function(e){ state.config.invertDrag=e.target.checked; sendConfig(); });
+  wireSeg($('segSpeed'), function(v){ state.config.speed=v; sendConfig(); });
+  $('togPrecise').addEventListener('change', function(e){ state.config.preciseScroll=e.target.checked; sendConfig(); });
+  $('togShift').addEventListener('change', function(e){ state.config.shiftWheelHorizontal=e.target.checked; sendConfig(); });
+  $('togCtrl').addEventListener('change', function(e){ state.config.ctrlWheelZoom=e.target.checked; sendConfig(); });
+  $('togAlt').addEventListener('change', function(e){ state.config.altWheelPrecise=e.target.checked; sendConfig(); });
+  $('togSwift').addEventListener('change', function(e){ state.config.swiftScrollEnabled=e.target.checked; sendConfig(); });
+  function wireModSelect(selId, maskKey, boolKey, togId){
+    var el = $(selId);
+    if (!el) return;
+    el.addEventListener('change', function(e){
+      var m = parseInt(e.target.value, 10) || 0;
+      state.config[maskKey] = m;
+      state.config[boolKey] = (m > 0);
+      if ($(togId)) $(togId).checked = (m > 0);
+      sendConfig();
+    });
+  }
+  wireModSelect('selModHoriz', 'modHorizontalMask', 'shiftWheelHorizontal', 'togShift');
+  wireModSelect('selModZoom', 'modZoomMask', 'ctrlWheelZoom', 'togCtrl');
+  wireModSelect('selModPrecise', 'modPreciseMask', 'altWheelPrecise', 'togAlt');
+  wireModSelect('selModSwift', 'modSwiftMask', 'swiftScrollEnabled', 'togSwift');
+  $('restoreModsBtn').addEventListener('click', function(){ post({ type: 'restoreDefaultModifiers' }); });
+
+  $('togEnableButtons').addEventListener('change', function(e){ state.config.enableButtons=e.target.checked; sendConfig(); });
+  $('togRightClickDrag').addEventListener('change', function(e){
+    var on = e.target.checked;
+    state.config.rightClickDragEnabled = on;
+    state.config.buttons = state.config.buttons || [];
+    var existing = findButtonById(2);
+    if (on && !existing){
+      state.config.buttons.unshift({
+        buttonId: 2, cid: 0, displayName: 'Right Click',
+        clickAction: 'DefaultPassThrough', scrollAction: 'None', dragAction: 'FourWayGestures',
+        doubleClickAction: 'None', tripleClickAction: 'None', holdAction: 'None',
+        clickShortcutVk: 0, clickShortcutMods: 0, doubleClickShortcutVk: 0, doubleClickShortcutMods: 0,
+        holdShortcutVk: 0, holdShortcutMods: 0, requiredKeyMods: 0
+      });
+    } else if (!on && existing){
+      var idx = state.config.buttons.indexOf(existing);
+      if (idx >= 0) state.config.buttons.splice(idx, 1);
+    }
+    renderButtons(); sendConfig();
+  });
+  $('slClickHoldMs').addEventListener('input', function(e){
+    var v = parseInt(e.target.value, 10) || 250;
+    state.config.clickHoldMs = v;
+    $('valClickHoldMs').textContent = v + ' ms';
+    sendConfigDebounced();
+  });
+  $('togModTap').addEventListener('change', function(e){
+    state.config.modTapEnabled = e.target.checked;
+    if ($('modTapGrid')) $('modTapGrid').classList.toggle('disabled', !e.target.checked);
+    sendConfig();
+  });
+  $('selModTapBtn').addEventListener('change', function(e){
+    state.config.modTapButtonId = parseInt(e.target.value, 10) || 8;
+    sendConfig();
+  });
+  $('slModTapMs').addEventListener('input', function(e){
+    var v = parseInt(e.target.value, 10) || 180;
+    state.config.modTapThresholdMs = v;
+    $('valModTapMs').textContent = v + ' ms';
+    sendConfigDebounced();
+  });
+  $('selModTapLeft').addEventListener('change', function(e){
+    state.config.modTapLeftClickAction = e.target.value;
+    sendConfig();
+  });
+  $('selModTapRight').addEventListener('change', function(e){
+    state.config.modTapRightClickAction = e.target.value;
+    sendConfig();
+  });
+
+  function wireSlider(slId, valId, key, fmt){
+    var sl = $(slId);
+    sl.addEventListener('input', function(e){
+      var v = parseFloat(e.target.value);
+      state.config[key] = v;
+      $(valId).textContent = fmt(v);
+      sendConfigDebounced();
+    });
+  }
+  var fmtX = function(v){ return v.toFixed(2)+'×'; };
+  wireSlider('slSpeedScale','valSpeedScale','speedScale',fmtX);
+  wireSlider('slFastBoost','valFastBoost','fastScrollBoost',fmtX);
+  wireSlider('slInertia','valInertia','inertiaStrength',fmtX);
+  $('togFast').addEventListener('change', function(e){ state.config.fastScrollEnabled=e.target.checked; sendConfig(); });
+  wireSeg($('segArrest'), function(v){ state.config.momentumArrest=v; sendConfig(); });
+
+  wireSeg($('segTheme'), function(v){
+    state.config.darkMode = (v==='dark');
+    document.documentElement.setAttribute('data-theme', v);
+    renderCurves(); sendConfig();
+  });
+  wireSeg($('segScrollMode'), function(v){ state.config.defaultScrollMode=v; renderDriver(); sendConfig(); });
+  $('togStartup').addEventListener('change', function(e){ state.config.startWithWindows=e.target.checked; sendConfig(); });
+  $('togDisableAccel').addEventListener('change', function(e){ state.config.disablePointerAccel=e.target.checked; sendConfig(); });
+  $('preset3Btn').addEventListener('click', applyPreset3);
+  $('preset5Btn').addEventListener('click', applyPreset5);
+
+  // ---- COLLAPSIBLE ----
+  $('physHead').addEventListener('click', function(){
+    this.classList.toggle('open');
+    $('physBody').classList.toggle('open');
+    setTimeout(renderCurves, 60);
+  });
+
+  // ---- CAPTURE ----
+  function toggleCapture(){
+    state.captureArmed = !state.captureArmed;
+    renderCapture();
+    post({ type:'setCapture', armed: state.captureArmed });
+  }
+  $('dropzone').addEventListener('click', toggleCapture);
+  // role=button + keyboard activation so UI Automation (InvokePattern) and keyboard
+  // users can arm capture, not just a physical mouse click.
+  $('dropzone').addEventListener('keydown', function(e){
+    if (e.key==='Enter' || e.key===' ' || e.key==='Spacebar'){ e.preventDefault(); toggleCapture(); }
+  });
+  document.addEventListener('keydown', function(e){
+    if (activeShortcutRec){
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape'){
+        stopShortcutRecording();
+        return;
+      }
+      var kc = e.keyCode || e.which || 0;
+      // Wait for a non-modifier key while modifiers are held.
+      if (kc === 16 || kc === 17 || kc === 18 || kc === 91 || kc === 92 || kc === 93){
+        return;
+      }
+      var mods = 0;
+      if (e.shiftKey) mods |= 1;
+      if (e.ctrlKey) mods |= 2;
+      if (e.altKey) mods |= 4;
+      if (e.metaKey) mods |= 8;
+      if (kc > 0 && kc <= 255){
+        activeShortcutRec.btnObj[activeShortcutRec.vkKey] = kc;
+        activeShortcutRec.btnObj[activeShortcutRec.modsKey] = mods;
+        stopShortcutRecording();
+        renderButtons();
+        sendConfig();
+      }
+      return;
+    }
+    if (e.key==='Escape' && state.captureArmed){
+      state.captureArmed = false; renderCapture();
+      post({ type:'setCapture', armed:false });
+    }
+  });
+  $('scanBtn').addEventListener('click', function(){ manualScanPending = true; post({ type:'rescanLogitech' }); setFlash('Scanning…'); });
+
+  // ---- DEBUG TAB CONTROLS ----
+  $('dbgCapToggle').addEventListener('click', function(){
+    setDebugListening(!debugState.listening, true);
+  });
+  wireSeg($('dbgFilterSeg'), function(v){
+    debugState.filter = v;
+    renderDebugTableFull();
+  });
+  $('dbgClearBtn').addEventListener('click', function(){
+    debugState.rows = [];
+    debugState.stats = { total:0, modified:0, passThrough:0, dropped:0 };
+    renderDebugSnapshot();
+    renderDebugTableFull();
+    post({ type: 'clearDebugStream' });
+  });
+  $('dbgCopyBtn').addEventListener('click', copyDebugTrace);
+  $('dbgReprobeBtn').addEventListener('click', function(){
+    manualScanPending = true;
+    post({ type: 'reprobeLogitech' });
+    var b = $('dbgReprobeBtn');
+    if (b){
+      b.textContent = 'Probing…';
+      setTimeout(function(){ b.textContent = 'Re-Probe Logitech Now'; }, 900);
+    }
+  });
+
+  // ---- SVG ZONE CLICK + HOVER CAPTION ----
+  (function(){
+    var diagram = document.querySelector('.mouse-diagram');
+    diagram.addEventListener('click', function(e){
+      var z = e.target.closest('.mz'); if(!z) return;
+      pulseZone(z.getAttribute('data-zone'));
+    });
+    diagram.addEventListener('mouseover', function(e){
+      var z = e.target.closest('.mz'); if(!z) return;
+      showCaption(z.getAttribute('data-zone'), false);
+    });
+    diagram.addEventListener('mouseout', function(e){
+      var z = e.target.closest('.mz'); if(!z) return;
+      // Keep a sticky (pulse/live) caption visible; only clear plain hover captions.
+      if (!captionTimer) hideCaption();
+    });
+  })();
+
+  // ---- APPS ----
+  function normalizeProcName(n){
+    var s = String(n||'').trim().toLowerCase();
+    if (s.slice(-4) === '.exe') s = s.slice(0, -4);
+    return s;
+  }
+  function addApp(){
+    try {
+      var inp = $('appInput'); var name = inp.value.trim();
+      if (!name) { return; }
+      state.config.appRules = state.config.appRules || [];
+      var wanted = normalizeProcName(name);
+      for (var i=0;i<state.config.appRules.length;i++){
+        if (state.config.appRules[i] && normalizeProcName(state.config.appRules[i].processName) === wanted){
+          inp.value='';
+          flashLive('Rule already exists for ' + state.config.appRules[i].processName);
+          return;
+        }
+      }
+      state.config.appRules.push({
+        processName: name, mode: state.config.defaultScrollMode,
+        invertScroll: false, scrollDirectionOverride: 0,
+        overrideSpeed: false, speedScale: 1.0, disableAll: false,
+        buttonOverrides: []
+      });
+      inp.value=''; renderApps();
+      sendConfig();
+    } catch(e){}
+  }
+  $('addAppBtn').addEventListener('click', addApp);
+  $('appInput').addEventListener('keydown', function(e){ if(e.key==='Enter') addApp(); });
+  $('runningAppsSelect').addEventListener('change', function(e){
+    var v = e.target.value;
+    if (!v) return;
+    $('appInput').value = v;
+    e.target.value = '';
+    addApp();
+  });
+  $('refreshAppsBtn').addEventListener('click', function(){ post({ type: 'getRunningApps' }); });
+
+  // ---- PROFILES & JSON BACKUP ----
+  function openProfPrompt(mode, placeholder, initialVal){
+    profPromptMode = mode;
+    var bar = $('profPromptBar');
+    var inp = $('profNameInput');
+    if (!bar || !inp) return;
+    inp.placeholder = placeholder || 'Profile name';
+    inp.value = initialVal || '';
+    bar.classList.add('open');
+    inp.focus();
+  }
+  function closeProfPrompt(){
+    profPromptMode = null;
+    if ($('profPromptBar')) $('profPromptBar').classList.remove('open');
+  }
+  function submitProfPrompt(){
+    var inp = $('profNameInput');
+    var name = inp ? inp.value.trim() : '';
+    var mode = profPromptMode;
+    closeProfPrompt();
+    if (!name) return;
+    var cur = $('profileSelect') ? $('profileSelect').value : 'Default';
+    if (mode === 'new'){
+      post({ type: 'saveProfile', name: name });
+    } else if (mode === 'dup'){
+      post({ type: 'duplicateProfile', src: cur, dst: name });
+    } else if (mode === 'rename'){
+      post({ type: 'renameProfile', oldName: cur, newName: name });
+    }
+  }
+  $('profileSelect').addEventListener('change', function(e){
+    var target = e.target.value;
+    if (target) post({ type: 'switchProfile', name: target });
+  });
+  $('profSaveBtn').addEventListener('click', function(){
+    var cur = $('profileSelect') ? $('profileSelect').value : 'Default';
+    post({ type: 'saveProfile', name: cur });
+  });
+  $('profNewBtn').addEventListener('click', function(){ openProfPrompt('new', 'New profile name (e.g. Gaming)', ''); });
+  $('profDupBtn').addEventListener('click', function(){
+    var cur = $('profileSelect') ? $('profileSelect').value : 'Default';
+    openProfPrompt('dup', 'Duplicate name', cur + ' Copy');
+  });
+  $('profRenameBtn').addEventListener('click', function(){
+    var cur = $('profileSelect') ? $('profileSelect').value : 'Default';
+    if (cur.toLowerCase() === 'default') return;
+    openProfPrompt('rename', 'Rename profile', cur);
+  });
+  $('profDelBtn').addEventListener('click', function(){
+    var cur = $('profileSelect') ? $('profileSelect').value : 'Default';
+    if (cur.toLowerCase() === 'default') return;
+    post({ type: 'deleteProfile', name: cur });
+  });
+  $('profPromptOk').addEventListener('click', submitProfPrompt);
+  $('profPromptCancel').addEventListener('click', closeProfPrompt);
+  $('profNameInput').addEventListener('keydown', function(e){
+    if (e.key === 'Enter') submitProfPrompt();
+    else if (e.key === 'Escape') closeProfPrompt();
+  });
+  $('exportJsonBtn').addEventListener('click', function(){ post({ type: 'exportConfigJson' }); });
+  $('importJsonBtn').addEventListener('click', function(){ post({ type: 'importConfigJson' }); });
+
+  // ---- GENERAL ACTIONS ----
+  $('openFolderBtn').addEventListener('click', function(){ post({ type:'openConfigFolder' }); });
+  $('resetBtn').addEventListener('click', function(){ post({ type:'restoreDefaults' }); });
+  $('hideTrayBtn').addEventListener('click', function(){ post({ type:'hideToTray' }); });
+
+  // ---- SOFTWARE UPDATES ACTIONS ----
+  wireSeg($('segUpdateChannel'), function(v){
+    state.config.updateChannel = v;
+    post({ type: 'setUpdateChannel', channel: v });
+  });
+  $('togAutoCheckUpdates').addEventListener('change', function(e){
+    state.config.autoCheckUpdates = e.target.checked;
+    post({ type: 'setAutoCheckUpdates', enabled: e.target.checked });
+  });
+  $('btnCheckUpdates').addEventListener('click', function(){
+    post({ type: 'checkForUpdates' });
+  });
+  $('btnInstallUpdate').addEventListener('click', function(){
+    post({ type: 'downloadUpdate' });
+  });
+  $('btnCancelUpdate').addEventListener('click', function(){
+    post({ type: 'cancelUpdate' });
+  });
+  $('btnSaveAppcastUrl').addEventListener('click', function(){
+    var u = $('inpCustomAppcastUrl') ? $('inpCustomAppcastUrl').value.trim() : '';
+    post({ type: 'setCustomAppcastUrl', url: u });
+  });
+
+  // ---- TRACKPAD DRIVER ACTIONS ----
+  if ($('selPtpBackend')) {
+    $('selPtpBackend').addEventListener('change', function(e){
+      var v = e.target.value || 'auto';
+      requestBackendSwitch(v, 'Switching live to ' + v + '...');
+    });
+  }
+  $('btnRefreshDriver').addEventListener('click', function(){
+    showShipFeedback('drvFeedbackMsg', 'Refreshing driver status…', false);
+    post({ type: 'refreshDriverStatus' });
+  });
+  $('btnConfirmRebootInstall').addEventListener('click', function(){
+    if ($('drvRebootConfirm')) $('drvRebootConfirm').classList.remove('show');
+    showShipFeedback('drvFeedbackMsg', 'Requesting administrator permission (UAC) for Test Mode + reboot…', false);
+    post({ type: 'enableTestModeElevated', reboot: true });
+  });
+  $('btnDismissRebootConfirm').addEventListener('click', function(){
+    if ($('drvRebootConfirm')) $('drvRebootConfirm').classList.remove('show');
+  });
+
+  // ---- TELEMETRY & DIAGNOSTICS ACTIONS ----
+  $('togTelemetryEnabled').addEventListener('change', function(e){
+    state.config.telemetryEnabled = e.target.checked;
+    post({ type: 'setTelemetryEnabled', enabled: e.target.checked });
+  });
+  $('btnCopyTelUuid').addEventListener('click', function(){
+    post({ type: 'copyTelemetryUuid' });
+  });
+  $('btnExportDiag').addEventListener('click', function(){
+    post({ type: 'exportDiagnostics' });
+  });
+  $('btnRevealDiag').addEventListener('click', function(){
+    post({ type: 'revealDiagnosticsZip' });
+  });
+  $('btnSaveTelEndpoint').addEventListener('click', function(){
+    var u = $('inpTelEndpointUrl') ? $('inpTelEndpointUrl').value.trim() : '';
+    post({ type: 'setTelemetryEndpoint', url: u });
+  });
+  $('btnSendTestTel').addEventListener('click', function(){
+    showShipFeedback('telFeedbackMsg', 'Sending test telemetry event…', false);
+    post({ type: 'sendTestTelemetry' });
+  });
+
+  // ---- WINDOW CONTROL BUTTONS + DRAG ----
+  $('btnWinMin').addEventListener('click', function(){ post({ type:'windowMinimize' }); });
+  $('btnWinMax').addEventListener('click', function(){ post({ type:'windowMaximize' }); });
+  $('btnWinClose').addEventListener('click', function(){ post({ type:'windowClose' }); });
+
+  (function wireTopbarDrag(){
+    var bar = document.querySelector('.topbar');
+    if (!bar) return;
+    // Native move loop only on a plain primary-button press over empty top-bar space.
+    bar.addEventListener('mousedown', function(e){
+      if (e.button !== 0 || e.detail !== 1) return;
+      if (isInteractive(e.target)) return;
+      post({ type:'windowDrag' });
+    });
+    // Double-click empty top-bar space to toggle maximize, like a real title bar.
+    bar.addEventListener('dblclick', function(e){
+      if (e.button !== 0) return;
+      if (isInteractive(e.target)) return;
+      post({ type:'windowMaximize' });
+    });
+  })();
+
+  // ---- TEST GRID ----
+  (function(){
+    var g = $('testGrid'); var html='';
+    for (var i=1;i<=16;i++){ html += '<div class="test-card">Scroll test card '+i+'</div>'; }
+    g.innerHTML = html;
+  })();
+
+  // ---- INIT ----
+  function init(){
+    renderAll();
+    var active = $('pillnav').querySelector('button.active');
+    if (active) moveGlider(active);
+    post({ type:'ready' });
+  }
+  window.addEventListener('resize', function(){
+    var active = $('pillnav').querySelector('button.active');
+    if (active) moveGlider(active);
+  });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+</body>
+</html>
